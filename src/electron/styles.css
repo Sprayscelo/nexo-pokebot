@@ -5332,3 +5332,30 @@ body.is-popout .window-bar { display: none !important; }
   .wv-slot[data-summary-dock="bottom"] .wv-summary { grid-template-columns: minmax(180px, 1fr) minmax(0, 2.4fr); }
   .wv-slot[data-summary-dock="bottom"] .wv-summary .wv-sum-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+.jornada-pilot {
+  width: min(480px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+}
+.jornada-pilot::backdrop { background: rgb(0 0 0 / 55%); }
+.jornada-pilot :is(header, .jornada-pilot-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.jornada-pilot header { justify-content: space-between; }
+.jornada-pilot h2, .jornada-pilot h3 { margin: 0; }
+.jornada-pilot :is(p, small) { color: var(--muted); }
+.jornada-pilot section { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-block: 12px; }
+.jornada-pilot section p { margin: 6px 0; }
+.jornada-pilot form { display: grid; gap: 10px; margin-block: 14px; justify-items: start; }
+.jornada-pilot label { display: grid; gap: 4px; width: 100%; }
+.jornada-pilot input {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+}

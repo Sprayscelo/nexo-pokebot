@@ -6978,9 +6978,86 @@ function startPolling() {
     }, 120);
 }
 
+function wireJornadaPilot() {
+    const dialog = $('jornadaPilot');
+    if (!dialog || typeof window.pokeHub.getJornada !== 'function') return;
+    const status = $('jornadaPilotStatus');
+    const origin = $('jornadaPilotOrigin');
+    const token = $('jornadaPilotToken');
+    const refresh = $('jornadaPilotRefresh');
+    const unlink = $('jornadaPilotUnlink');
+    const labels = {
+        desvinculado: 'Sem vínculo.',
+        conectando: 'Consultando a Jornada…',
+        conectado: 'Jornada vinculada.',
+        indisponivel: 'PokeNex indisponível. A consulta será refeita.',
+        'credencial-invalida': 'Token expirado ou revogado. Vincule um novo token.',
+        'resposta-invalida': 'A resposta da Jornada não pôde ser lida.',
+        'falha-store': 'Não foi possível apagar o vínculo salvo. Tente desvincular novamente.'
+    };
+    let revision = -1;
+
+    function render(next) {
+        if (!next || next.revision < revision) return;
+        if (next.inputInvalid) {
+            status.textContent = 'Informe a origem HTTPS e um token de leitura válido.';
+            return;
+        }
+        revision = next.revision;
+        const persistence = next.status === 'conectado' && !next.stored
+            ? ' O vínculo fica disponível até fechar o app.' : '';
+        status.textContent = (labels[next.status] || labels.desvinculado) + persistence;
+        refresh.disabled = !next.origin || ['credencial-invalida', 'conectando', 'falha-store'].includes(next.status);
+        unlink.disabled = !next.origin && next.status !== 'falha-store';
+        const snapshot = next.snapshot;
+        const idle = snapshot?.idle;
+        $('jornadaPilotSummary').hidden = !snapshot;
+        $('jornadaPilotHunt').textContent = idle
+            ? (idle.active ? 'Em exploração' : 'Caça pausada') + (idle.huntName ? ' · ' + idle.huntName : '')
+            : 'Nenhuma caça automática para mostrar';
+        const minutes = idle ? Math.floor(idle.rounds / 2) : 0;
+        $('jornadaPilotTotals').textContent = idle
+            ? `${fmtNum(idle.catches)} capturas · ${fmtNum(idle.shinies)} shiny · ${fmtNum(idle.coins)} moedas · ${fmtNum(idle.xp)} XP · ${fmtNum(minutes)} min`
+            : '';
+        const when = snapshot?.lastSettledAt ? new Date(snapshot.lastSettledAt) : null;
+        $('jornadaPilotLast').textContent = when && Number.isFinite(when.getTime())
+            ? 'Último progresso em ' + when.toLocaleString('pt-BR') : '';
+    }
+
+    const reportFailure = () => { status.textContent = 'O Hub não conseguiu abrir o vínculo da Jornada.'; };
+    $('btnJornadaPilot').addEventListener('click', async () => {
+        if ($('btnMore')?.getAttribute('aria-expanded') === 'true') $('btnMore').click();
+        dialog.showModal();
+        try {
+            const linked = await window.pokeHub.getJornada();
+            origin.value = linked?.origin || '';
+            render(linked);
+        } catch { reportFailure(); }
+    });
+    $('jornadaPilotClose').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => { token.value = ''; });
+    $('jornadaPilotLink').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const linking = window.pokeHub.linkJornada(origin.value, token.value);
+        token.value = '';
+        try { render(await linking); } catch { reportFailure(); }
+    });
+    refresh.addEventListener('click', async () => {
+        refresh.disabled = true;
+        try { render(await window.pokeHub.refreshJornada()); } catch { reportFailure(); }
+    });
+    unlink.addEventListener('click', async () => {
+        token.value = '';
+        try { render(await window.pokeHub.unlinkJornada()); } catch { reportFailure(); }
+    });
+    window.pokeHub.onJornadaState(render);
+    window.pokeHub.onJornadaAlert(({ text }) => showToast({ title: 'Jornada PokeNex', text }));
+}
+
 async function init() {
     webviewPreloadUrl = await window.pokeHub.getWebviewPreload();
     wireEvents();
+    wireJornadaPilot();
     if (typeof window.pokeHub.getUpdateState === 'function') {
         window.pokeHub.getUpdateState().then(renderUpdateUi).catch(() => {});
     }

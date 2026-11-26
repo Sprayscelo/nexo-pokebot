@@ -2,6 +2,20 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('pokeHub', {
+    getJornada: () => ipcRenderer.invoke('hub:jornada-get'),
+    linkJornada: (origin, token) => ipcRenderer.invoke('hub:jornada-link', { origin, token }),
+    refreshJornada: () => ipcRenderer.invoke('hub:jornada-refresh'),
+    unlinkJornada: () => ipcRenderer.invoke('hub:jornada-unlink'),
+    onJornadaState: (cb) => {
+        const fn = (_ev, data) => cb(data);
+        ipcRenderer.on('hub:jornada-state', fn);
+        return () => ipcRenderer.removeListener('hub:jornada-state', fn);
+    },
+    onJornadaAlert: (cb) => {
+        const fn = (_ev, data) => cb(data);
+        ipcRenderer.on('hub:jornada-alert', fn);
+        return () => ipcRenderer.removeListener('hub:jornada-alert', fn);
+    },
     getAllSnapshots: () => ipcRenderer.invoke('hub:get-all-snapshots'),
     getPerf: () => ipcRenderer.invoke('hub:get-perf'),
     getAdvisor: (account) => ipcRenderer.invoke('hub:get-advisor', { account }),

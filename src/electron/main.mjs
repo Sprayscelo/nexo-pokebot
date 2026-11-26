@@ -1,5 +1,5 @@
 // Processo principal Electron do Nexo PokeBot: 1 janela, 1 bandeja, 4 contas isoladas + navegador embutido por conta.
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, net, Notification, powerSaveBlocker, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, net, Notification, powerSaveBlocker, safeStorage, session, shell, Tray } from 'electron';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startGuiServer } from '../headless/gui-server.mjs';
 import { prepareDataRoot } from '../headless/data-dir.mjs';
 import { createPerfSampler } from './perf-meter.mjs';
+import { createJornadaPilot, createJornadaStorage, JORNADA_POLL_MS } from './jornada-link.mjs';
 import { ensureHuntExtension } from '../headless/hunt-ext-install.mjs';
 import { createHeadlessHuntGuideEvaluator, findHuntExtensionDir } from '../headless/hunt-guide.mjs';
 import { loadAppIconBuffer } from '../desktop/build-exe.mjs';
@@ -45,6 +46,8 @@ if (!singleLock) {
 }
 
 let mainWindow = null;
+let jornadaPilot = null;
+let jornadaTimer = null;
 let tray = null;
 let awakeId = null;
 let minToTray = true;
@@ -2145,7 +2148,40 @@ const DIRECT_CONTROLLER_ACTIONS = new Set([
     'guild-boss-raid',
 ]);
 
+function startJornadaPilot() {
+    const storage = createJornadaStorage({ directory: app.getPath('userData'), safeStorage });
+    jornadaPilot = createJornadaPilot({
+        storage,
+        onState(state) {
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('hub:jornada-state', state);
+        },
+        onAlert(alert) {
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            if (!(mainWindow.isVisible() && mainWindow.isFocused()) && Notification.isSupported()) {
+                try {
+                    const notice = new Notification({ title: 'Jornada PokeNex', body: alert.text, silent: true });
+                    notice.on('click', () => showMainWindow());
+                    notice.show();
+                    return;
+                } catch { /* usa o aviso no próprio Hub */ }
+            }
+            mainWindow.webContents.send('hub:jornada-alert', alert);
+        }
+    });
+    void jornadaPilot.restore();
+    jornadaTimer = setInterval(() => void jornadaPilot.refresh(), JORNADA_POLL_MS);
+    jornadaTimer.unref();
+}
+
 function registerIpcHandlers() {
+    const rendererUrl = pathToFileURL(join(HERE, 'renderer.html')).href;
+    const ownsJornada = (event) => mainWindow && !mainWindow.isDestroyed()
+        && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame
+        && event.senderFrame?.url === rendererUrl;
+    ipcMain.handle('hub:jornada-get', (event) => ownsJornada(event) ? jornadaPilot?.get() ?? null : null);
+    ipcMain.handle('hub:jornada-link', (event, connection) => ownsJornada(event) ? jornadaPilot?.connect(connection) ?? null : null);
+    ipcMain.handle('hub:jornada-refresh', (event) => ownsJornada(event) ? jornadaPilot?.refresh() ?? null : null);
+    ipcMain.handle('hub:jornada-unlink', (event) => ownsJornada(event) ? jornadaPilot?.unlink() ?? null : null);
     ipcMain.handle('hub:get-all-snapshots', () => getAllSnapshots());
     ipcMain.handle('hub:get-perf', () => perf.read());
     ipcMain.handle('hub:inspect-shiny', async (_ev, { account, entry } = {}) => {
@@ -2544,6 +2580,8 @@ app.on('before-quit', (ev) => {
     if (cleanedUp) return;
     ev.preventDefault();
     cleanedUp = true;
+    if (jornadaTimer) clearInterval(jornadaTimer);
+    jornadaPilot?.close();
     if (awakeId !== null) {
         try { powerSaveBlocker.stop(awakeId); } catch { /* ignore */ }
         awakeId = null;
@@ -2582,6 +2620,7 @@ app.whenReady().then(async () => {
     void syncHuntExtension();
     setInterval(() => void syncHuntExtension(), 6 * 3600_000).unref?.();
     await createMainWindow();
+    startJornadaPilot();
     setupTray();
     startAutoChestWatcher();
     startLiveWatchManager();

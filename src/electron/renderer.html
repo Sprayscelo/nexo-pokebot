@@ -110,6 +110,9 @@
           <button type="button" class="top-icon" id="btnMore" aria-expanded="false" aria-controls="moreMenu" aria-label="Mais opções" title="Mais opções" data-icon="more"></button>
           <div class="top-popover more-menu hidden" id="moreMenu" role="menu" aria-label="Mais opções">
             <div class="menu-sec">
+              <button type="button" class="btn sm" id="btnJornadaPilot" aria-haspopup="dialog">Jornada PokeNex</button>
+            </div>
+            <div class="menu-sec">
               <div class="menu-label" data-icon="palette">Tema</div>
               <div class="swatch-row" id="themeSwatches" role="radiogroup" aria-label="Tema">
                 <button type="button" class="swatch theme-sw" data-theme-pick="marinho" role="radio" title="Tema Marinho" aria-label="Tema Marinho">Marinho</button>
@@ -1621,6 +1624,32 @@
     </div>
   </div>
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+  <dialog id="jornadaPilot" class="jornada-pilot" aria-labelledby="jornadaPilotTitle">
+    <header>
+      <h2 id="jornadaPilotTitle">Jornada PokeNex</h2>
+      <button type="button" class="btn sm" id="jornadaPilotClose">Fechar</button>
+    </header>
+    <p>Consulte a caça automática da sua Jornada e receba alertas.</p>
+    <p id="jornadaPilotStatus" role="status">Sem vínculo.</p>
+    <section id="jornadaPilotSummary" hidden aria-label="Resumo da caça">
+      <h3 id="jornadaPilotHunt"></h3>
+      <p id="jornadaPilotTotals"></p>
+      <small id="jornadaPilotLast"></small>
+    </section>
+    <form id="jornadaPilotLink" autocomplete="off">
+      <label>Endereço HTTPS do PokeNex
+        <input id="jornadaPilotOrigin" type="url" required maxlength="350" autocomplete="off" />
+      </label>
+      <label>Token de leitura da Jornada
+        <input id="jornadaPilotToken" type="password" required maxlength="160" autocomplete="off" />
+      </label>
+      <button type="submit" class="btn sm primary">Vincular</button>
+    </form>
+    <div class="jornada-pilot-actions">
+      <button type="button" class="btn sm" id="jornadaPilotRefresh" disabled>Atualizar</button>
+      <button type="button" class="btn sm" id="jornadaPilotUnlink" disabled>Desvincular</button>
+    </div>
+  </dialog>
   <script src="renderer.js"></script>
   <script src="hub-ui.js"></script>
 </body>
