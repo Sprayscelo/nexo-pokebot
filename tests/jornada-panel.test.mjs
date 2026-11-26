@@ -22,7 +22,7 @@ const initial = { active: true, huntName: 'Caterpie', cycleId: 'painel', started
 const updated = { ...initial, rounds: 8, coins: 40, xp: 32, alerts: [oldAlert, newAlert] };
 const mockToken = 'pnxn_0123456789abcdef_' + 'M'.repeat(43);
 
-async function exercisePanel(t, { origin, token, advance, revoke }) {
+async function exercisePanel(t, { origin, token, advance, revoke, setUnavailable }) {
     const [html, renderer, preload] = await Promise.all([
         readSource('renderer.html'), readSource('renderer.js'), readSource('preload.cjs')
     ]);
@@ -128,9 +128,27 @@ async function exercisePanel(t, { origin, token, advance, revoke }) {
     assert.equal(id('toastStack').querySelectorAll('.toast-item').length, 0);
     noDomSecret();
 
+    if (setUnavailable) {
+        setUnavailable(true);
+        id('jornadaPilotRefresh').click();
+        const unavailable = await get('hub:jornada-refresh');
+        assert.equal(unavailable.status, 'indisponivel');
+        assert.equal(unavailable.origin, linked.origin);
+        assert.deepEqual(unavailable.snapshot, linked.snapshot);
+        assert.match(id('jornadaPilotStatus').textContent, /PokeNex indisponível/);
+        assert.equal(id('jornadaPilotSummary').hidden, false);
+        assert.match(id('jornadaPilotTotals').textContent, /30 moedas.*24 XP.*3 min/);
+        assert.equal(id('jornadaPilotRefresh').disabled, false);
+        assert.equal(id('jornadaPilotUnlink').disabled, false);
+        assert.equal(id('toastStack').querySelectorAll('.toast-item').length, 0);
+        setUnavailable(false);
+    }
+
     await advance();
     id('jornadaPilotRefresh').click();
-    await get('hub:jornada-refresh');
+    const recovered = await get('hub:jornada-refresh');
+    assert.equal(recovered.status, 'conectado');
+    assert.match(id('jornadaPilotStatus').textContent, /Jornada vinculada/);
     assert.match(id('jornadaPilotTotals').textContent, /40 moedas.*32 XP.*4 min/);
     assert.match(id('toastStack').textContent, /Acabaram as Pokébolas/);
     assert.equal(id('toastStack').querySelectorAll('.toast-item').length, 1);
@@ -159,13 +177,14 @@ async function exercisePanel(t, { origin, token, advance, revoke }) {
     noDomSecret();
     assert.ok(password.value === '', 'Fechar o painel precisa remover a credencial ainda não enviada.');
     assert.equal(storage.readLink(), null);
-    assert.deepEqual(responses, [200, 200, 200, 401]);
+    assert.deepEqual(responses, setUnavailable ? [200, 503, 200, 200, 401] : [200, 200, 200, 401]);
     assert.deepEqual(errors, []);
     assert.equal(document.querySelectorAll('webview').length, 0);
 }
 
-test('Painel Jornada usa renderer e preload reais para ligar, atualizar, avisar e limpar após revogação', async (t) => {
+test('Painel Jornada recupera de 503 sem perder vínculo e limpa após revogação', async (t) => {
     let revoked = false;
+    let unavailable = false;
     let snapshot = initial;
     const server = createServer((request, response) => {
         if (request.method !== 'GET' || request.url !== activityRoute || request.headers.authorization !== 'Bearer ' + mockToken) {
@@ -173,13 +192,15 @@ test('Painel Jornada usa renderer e preload reais para ligar, atualizar, avisar 
             return;
         }
         const body = { ok: true, vinculo: 'painel-local', version: snapshot === initial ? 7 : 8, lastSettledAt: time, idle: snapshot };
-        response.writeHead(revoked ? 401 : 200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify(revoked ? { ok: false } : body));
+        const status = revoked ? 401 : unavailable ? 503 : 200;
+        response.writeHead(status, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(status === 200 ? body : { ok: false }));
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     t.after(() => new Promise((resolve) => server.close(resolve)));
     await exercisePanel(t, { origin: 'http://127.0.0.1:' + server.address().port, token: mockToken,
-        advance: () => { snapshot = updated; }, revoke: () => { revoked = true; } });
+        advance: () => { snapshot = updated; }, revoke: () => { revoked = true; },
+        setUnavailable: (value) => { unavailable = value; } });
 });
 
 const pokeNexRoot = process.env.NEXO_TEST_POKENEX_ROOT;
