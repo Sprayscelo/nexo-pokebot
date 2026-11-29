@@ -1452,7 +1452,12 @@ function liveWatchTick() {
 // para .pokebot-sounds e tocado pela janela do Hub, mesmo minimizada na bandeja.
 const SOUND_DIR = join(DATA_ROOT, '.pokebot-sounds');
 const SOUND_CFG_PATH = join(SOUND_DIR, 'sounds.json');
-const SOUND_EVENTS = ['shinyMiss', 'shinyCaught', 'capture', 'rareDrop', 'error', 'chest', 'vote'];
+// Os 7 últimos são só avisos (sem som próprio): routine/accWarn/liveInfo são os toasts do Hub e
+// os demais são avisos do Windows. Entram aqui para usar o mesmo arquivo e os mesmos botões Hub/Windows.
+const SOUND_EVENTS = [
+    'shinyMiss', 'shinyCaught', 'capture', 'rareDrop', 'error', 'chest', 'vote',
+    'routine', 'accWarn', 'liveInfo', 'eventClosing', 'depotCapDanger', 'pityShiny', 'gymLost',
+];
 // canais padrão por evento: som, aviso no Hub (toast) e aviso do Windows
 // (volume opcional: capture nasce baixinho, por ser um som que repete a toda captura)
 const ALERT_DEFAULTS = {
@@ -1463,6 +1468,14 @@ const ALERT_DEFAULTS = {
     error: { enabled: false, toast: true, os: true },
     chest: { enabled: false, toast: true, os: false },
     vote: { enabled: false, toast: true, os: false },
+    // só avisos (enabled fica true para o aviso do Windows seguir sem som, como antes)
+    routine: { enabled: true, toast: false, os: false },
+    accWarn: { enabled: true, toast: true, os: false },
+    liveInfo: { enabled: true, toast: true, os: false },
+    eventClosing: { enabled: true, toast: false, os: true },
+    depotCapDanger: { enabled: true, toast: false, os: true },
+    pityShiny: { enabled: true, toast: false, os: true },
+    gymLost: { enabled: true, toast: false, os: true },
 };
 // Sons padrao por alerta (baixados e cacheados localmente em .pokebot-sounds na primeira execucao).
 const DEFAULT_SOUND_PRESETS = {

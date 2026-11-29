@@ -242,6 +242,27 @@ test('safari e agenda de Raid e Showdown', () => {
     }
 });
 
+test('Raid e Showdown sao semanais (segunda 16h e quarta 20h BRT), nao diarios', () => {
+    // domingo 29/11/2026 09:00 BRT
+    const sunday = getUpcomingEvents(Date.UTC(2026, 10, 29, 12, 0, 0));
+    const raid = sunday.find((e) => e.type === 'raid');
+    const showdown = sunday.find((e) => e.type === 'showdown');
+    assert.equal(raid.startsAt, Date.UTC(2026, 10, 30, 19, 0, 0)); // segunda 30/11 16h BRT
+    assert.equal(showdown.startsAt, Date.UTC(2026, 11, 2, 23, 0, 0)); // quarta 02/12 20h BRT
+    assert.equal(raid.hourBrt, 16);
+    assert.equal(showdown.hourBrt, 20);
+    assert.equal(sunday.filter((e) => e.type === 'raid').length, 1);
+
+    // terça depois da Raid: a próxima é só na segunda seguinte
+    const tuesday = getUpcomingEvents(Date.UTC(2026, 11, 1, 15, 0, 0));
+    assert.equal(tuesday.find((e) => e.type === 'raid').startsAt, Date.UTC(2026, 11, 7, 19, 0, 0));
+    assert.equal(tuesday.find((e) => e.type === 'showdown').startsAt, Date.UTC(2026, 11, 2, 23, 0, 0));
+
+    // durante a janela de 30 min o evento aparece como ativo
+    const during = getUpcomingEvents(Date.UTC(2026, 10, 30, 19, 10, 0));
+    assert.equal(during.find((e) => e.type === 'raid').active, true);
+});
+
 test('bicicletas, casas, craft, teto de depot/colecao, oferenda e Black Friday', () => {
     assert.equal(MAX_CASAS_EM_USO, 5);
     assert.ok(BICICLETA_VELOCIDADE.mitica > BICICLETA_VELOCIDADE.comum);

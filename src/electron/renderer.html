@@ -556,6 +556,13 @@
                   <option value="fast">Mais rápido (menor nível)</option>
                 </select>
               </div>
+              <div class="cfg-group-title">Troca automática de /hunt</div>
+              <div class="col-mode-row" id="huntGuideRow" role="group" aria-label="Troca automática de /hunt">
+                <button type="button" class="col-mode-btn" data-guide-mode="off" title="Desliga o acompanhamento do /hunt e o objetivo de coleção: o bot não troca nem sugere hunt sozinho">Desligar</button>
+                <button type="button" class="col-mode-btn" data-guide-mode="notify" title="Só avisa quando o /hunt recomenda outro mapa">Só avisar</button>
+                <button type="button" class="col-mode-btn" data-guide-mode="auto" title="Troca de hunt sozinho, sempre fora de combate">Trocar sozinho</button>
+              </div>
+              <div class="hint-text" id="huntGuideHint"></div>
             </div>
 
             <div class="card" data-card="routines">
@@ -1278,6 +1285,42 @@
                   </div>
                   <div class="sound-status hint-text" data-snd-status="vote"></div>
                 </details>
+              </div>
+              <div class="sound-event" id="notifyKindsBox">
+                <div class="sound-event-head">
+                  <span class="alert-ev-name" data-icon="bell">Outros avisos</span>
+                </div>
+                <div class="sound-event-sub">Desligue os tipos que incomodam. "Hub" é o aviso dentro do app; "Windows" aparece quando o Hub não está em foco.</div>
+                <div class="notify-kind-list">
+                  <div class="notify-kind" data-sound-event="routine">
+                    <div class="notify-kind-txt"><b>Rotina do bot</b><span>Troca de hunt, centro médico, equipe curada, Pokédex, Top Catch e "/hunt recomenda".</span></div>
+                    <span class="alert-channels"><label class="ch-chk" title="Aviso dentro do Hub"><input type="checkbox" data-alert-ch="toast" data-alert-ev="routine" /> Hub</label></span>
+                  </div>
+                  <div class="notify-kind" data-sound-event="accWarn">
+                    <div class="notify-kind-txt"><b>Avisos da conta</b><span>Sessão, combate, desconexão, falhas e limites.</span></div>
+                    <span class="alert-channels"><label class="ch-chk" title="Aviso dentro do Hub"><input type="checkbox" data-alert-ch="toast" data-alert-ev="accWarn" /> Hub</label></span>
+                  </div>
+                  <div class="notify-kind" data-sound-event="liveInfo">
+                    <div class="notify-kind-txt"><b>Lives</b><span>Bônus, cookies, sincronização e erros da Twitch/Kick.</span></div>
+                    <span class="alert-channels"><label class="ch-chk" title="Aviso dentro do Hub"><input type="checkbox" data-alert-ch="toast" data-alert-ev="liveInfo" /> Hub</label></span>
+                  </div>
+                  <div class="notify-kind" data-sound-event="eventClosing">
+                    <div class="notify-kind-txt"><b>Raid e Showdown fechando</b><span>Raid Gigantamax (segunda 16h) e Showdown (quarta 20h), só se a conta não estiver inscrita.</span></div>
+                    <span class="alert-channels"><label class="ch-chk" title="Aviso do Windows quando o Hub não está em foco"><input type="checkbox" data-alert-ch="os" data-alert-ev="eventClosing" /> Windows</label></span>
+                  </div>
+                  <div class="notify-kind" data-sound-event="depotCapDanger">
+                    <div class="notify-kind-txt"><b>Capacidade crítica</b><span>Depósito ou Coleção passando de 95%.</span></div>
+                    <span class="alert-channels"><label class="ch-chk" title="Aviso do Windows quando o Hub não está em foco"><input type="checkbox" data-alert-ch="os" data-alert-ev="depotCapDanger" /> Windows</label></span>
+                  </div>
+                  <div class="notify-kind" data-sound-event="pityShiny">
+                    <div class="notify-kind-txt"><b>Pity Shiny garantido</b><span>Garantia de Lure ativada.</span></div>
+                    <span class="alert-channels"><label class="ch-chk" title="Aviso do Windows quando o Hub não está em foco"><input type="checkbox" data-alert-ch="os" data-alert-ev="pityShiny" /> Windows</label></span>
+                  </div>
+                  <div class="notify-kind" data-sound-event="gymLost">
+                    <div class="notify-kind-txt"><b>Ginásio perdido</b><span>O bônus de ginásio caiu.</span></div>
+                    <span class="alert-channels"><label class="ch-chk" title="Aviso do Windows quando o Hub não está em foco"><input type="checkbox" data-alert-ch="os" data-alert-ev="gymLost" /> Windows</label></span>
+                  </div>
+                </div>
               </div>
               <div class="sound-event drop-prefs-box" id="notifyPrefsBox">
                 <div class="sound-event-head">

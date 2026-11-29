@@ -4596,15 +4596,17 @@ test('wave2: novos handlers triggerAction, clamp prey-regions e autoRaidTeam/rev
 });
 
 test('wave2: frames recebidos, gameIntel completo, gym-lost, sessionRolls e probAlerts', () => {
-    // 2026-11-30 20:40 UTC = 17:40 BRT (faltam 20 min para rotacao de boss das 18h BRT e 20 min para Raid das 18h BRT)
+    // 2026-11-30 (segunda) 20:40 UTC = 17:40 BRT: faltam 20 min para a rotacao de boss das 18h BRT.
+    // A Raid e semanal (segunda 16h BRT) e ja passou; o aviso de Raid fechando e conferido mais abaixo.
     const t0 = Date.UTC(2026, 10, 30, 20, 40, 0);
+    let nowMs = t0;
     const controller = createHeadlessController({
         configPath: null,
         disableBrowserProfileSync: true,
         disableHeadlessHuntGuide: true,
         disableVotePolling: true,
         disableAdvisor: true,
-        nowFn: () => t0,
+        nowFn: () => nowMs,
         initialConfig: { restockEnabled: false, ensureNativeAutoHeal: false, caidosEnabled: false, dailyPassEnabled: false, preyEnabled: false, incubatorEnabled: false, liveEnabled: false },
     });
     try {
@@ -4703,12 +4705,19 @@ test('wave2: frames recebidos, gameIntel completo, gym-lost, sessionRolls e prob
             'gym-lost',
             'pvp-decay',
             'loot-leverage-25k',
-            'event-closing',
             'depot-cap',
         ]) {
             assert.ok(alertIds.has(reqId), `probAlerts faltando ${reqId}`);
         }
         assert.equal(intel.probAlerts.find((a) => a.id === 'depot-cap').action, 'quick-clean');
+        assert.equal(alertIds.has('event-closing'), false, 'Raid de segunda 16h ja passou: nao deve avisar');
+        assert.equal(intel.upcomingEvents.raid.dayLabel, 'Segunda 16h BRT');
+
+        // segunda 15:40 BRT = 18:40 UTC: faltam 20 min para a Raid das 16h
+        nowMs = Date.UTC(2026, 10, 30, 18, 40, 0);
+        const beforeRaid = controller.getSnapshot({ includeHunts: false }).gameIntel;
+        assert.ok(beforeRaid.probAlerts.some((a) => a.id === 'event-closing'), 'probAlerts faltando event-closing antes da Raid');
+        nowMs = t0;
 
         // reset-stats limpa sessionRolls
         assert.equal(controller.triggerAction('reset-stats'), true);

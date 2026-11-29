@@ -2435,6 +2435,13 @@ function renderActiveAccountPanel() {
     $('huntGuideLine').textContent = guideMode !== 'off' && data.huntGuide?.note
         ? `/hunt: ${data.huntGuide.note}`
         : '';
+    document.querySelectorAll('#huntGuideRow [data-guide-mode]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.guideMode === guideMode);
+    });
+    const objectiveNow = data.collection?.mode || data.config?.farmObjective || 'off';
+    setText($('huntGuideHint'), guideMode === 'off' && objectiveNow !== 'off'
+        ? 'O objetivo de coleção acima ainda troca de hunt. Escolha "Normal" ou "Desligar" para parar de vez.'
+        : '');
     renderHuntRanking(data);
 
     const huntSel = $('huntSelect');
@@ -3962,6 +3969,17 @@ function shouldNotifyDrop(drop, cfg = null) {
     return true;
 }
 
+// Grupo de aviso (chave em soundCfg.events) dos toasts que vêm do log, para dar para desligar cada tipo:
+// routine = rotina do bot (troca de hunt, centro médico...), accWarn = avisos da conta, liveInfo = lives.
+function toastGroupOfLog(entry) {
+    const k = String(entry?.kind || '');
+    const txt = String(entry?.text || '');
+    if (k === 'live' || (k === 'warn' && (TOAST_LIVE_RE.test(txt) || /\b429\b/.test(txt)))) return 'liveInfo';
+    if (k === 'warn') return 'accWarn';
+    if (k === 'ok' || k === 'info') return 'routine';
+    return '';
+}
+
 function isToastWorthyLog(entry, cfg = null) {
     if (!entry || !entry.text) return false;
     const k = String(entry.kind || '');
@@ -4033,7 +4051,7 @@ function processActivityToasts(allSnaps) {
                         const isChest = /caixinha|ba[úu] \+\d+/i.test(entry.text || '');
                         const ev = entry.kind === 'shiny-miss'
                             ? 'shinyMiss'
-                            : (entry.kind === 'error' ? 'error' : (isChest ? 'chest' : ''));
+                            : (entry.kind === 'error' ? 'error' : (isChest ? 'chest' : toastGroupOfLog(entry)));
                         const toastKind = entry.kind === 'shiny-miss' ? 'warn' : (entry.kind || 'info');
                         showToast({ kind: toastKind, title: accLabel, text: entry.text, account: acc, event: ev });
                     }
@@ -6059,6 +6077,17 @@ function wireEvents() {
         if ($('cFarmObjective')) $('cFarmObjective').value = nextMode;
         renderConfigModePreview();
         await sendAction('set-config', { config: { farmObjective: nextMode } });
+    });
+    $('huntGuideRow')?.addEventListener('click', async (ev) => {
+        const btn = ev.target.closest('[data-guide-mode]');
+        if (!btn) return;
+        const mode = ['off', 'notify', 'auto'].includes(btn.dataset.guideMode) ? btn.dataset.guideMode : 'off';
+        // Desligar para tudo: acompanhamento do /hunt e objetivo de coleção (que também troca o mapa)
+        const config = mode === 'off' ? { huntGuideMode: 'off', farmObjective: 'off' } : { huntGuideMode: mode };
+        if ($('cGuideMode')) $('cGuideMode').value = mode;
+        if (config.farmObjective && $('cFarmObjective')) $('cFarmObjective').value = config.farmObjective;
+        renderConfigModePreview();
+        await sendAction('set-config', { config });
     });
     $('colFocusSelect')?.addEventListener('change', async (ev) => {
         const nextFocus = ev.target.value || 'xp';

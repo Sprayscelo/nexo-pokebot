@@ -38,6 +38,7 @@ import {
     ITEM_IDS,
     BUYABLE_POTION_IDS,
     normalizePotionIds,
+    ingestItemHeal,
     renovaOVigia,
     computeReconnectDelay,
     computePassStatus,
@@ -415,6 +416,7 @@ function createEmptyCatalog() {
     return {
         ballPrices: {},
         itemPrices: {},
+        itemHeal: {},
         prices: {},
         itemNames: {},
         marketItems: [],
@@ -966,6 +968,9 @@ function ingestWelcomeCatalog(welcomeMsg, catalog) {
     ingestPriceEntries(welcomeMsg?.catalogoBolas, catalog.ballPrices, catalog.prices, catalog.itemNames);
     ingestPriceEntries(welcomeMsg?.itensNossos, catalog.itemPrices, catalog.prices, catalog.itemNames);
     ingestPriceEntries(welcomeMsg?.itensCompraveis, catalog.itemPrices, catalog.prices, catalog.itemNames);
+    catalog.itemHeal ??= {};
+    ingestItemHeal(welcomeMsg?.itensNossos, catalog.itemHeal);
+    ingestItemHeal(welcomeMsg?.itensCompraveis, catalog.itemHeal);
 
     const rawMarketCatalog = welcomeMsg?.mercado?.catalogo;
     if (Array.isArray(rawMarketCatalog) && rawMarketCatalog.length > 0) {
@@ -7433,7 +7438,12 @@ export function createHeadlessController(options = {}) {
             const base = ev ? { ...ev } : { type, hourBrt: null, startsAt: null, endsAt: null, active: false, inMs: null };
             const nowBrtDay = new Date(serverNowSnap - 3 * 3600_000).toISOString().slice(0, 10);
             const evBrtDay = base.startsAt ? new Date(base.startsAt - 3 * 3600_000).toISOString().slice(0, 10) : nowBrtDay;
-            const dayWord = evBrtDay > nowBrtDay ? 'Amanhã' : 'Hoje';
+            const daysAhead = Math.round((Date.parse(evBrtDay) - Date.parse(nowBrtDay)) / 86_400_000);
+            const dayWord = daysAhead <= 0
+                ? 'Hoje'
+                : (daysAhead === 1
+                    ? 'Amanhã'
+                    : ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'][new Date(Date.parse(evBrtDay)).getUTCDay()]);
             return {
                 ...base,
                 ...(type === 'showdown' ? { abertoId: raw?.abertoId ?? null } : {}),

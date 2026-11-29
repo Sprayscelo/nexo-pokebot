@@ -11,6 +11,7 @@ import {
     createStateMerger,
     createFieldTracker,
     evaluateHeadlessTick,
+    ingestItemHeal,
 } from './protocol-engine.mjs';
 import { createLiveRewardsBridge, trySilentProfileCookieSync } from './gui-server.mjs';
 
@@ -185,6 +186,7 @@ function createEmptyCatalog() {
     return {
         ballPrices: {},
         itemPrices: {},
+        itemHeal: {},
         prices: {},
         itemNames: {},
         huntSpeciesBySlug: {},
@@ -223,6 +225,9 @@ function ingestWelcomeCatalog(welcomeMsg, catalog) {
     ingestPriceEntries(welcomeMsg?.catalogoBolas, catalog.ballPrices, catalog.prices, catalog.itemNames);
     ingestPriceEntries(welcomeMsg?.itensNossos, catalog.itemPrices, catalog.prices, catalog.itemNames);
     ingestPriceEntries(welcomeMsg?.itensCompraveis, catalog.itemPrices, catalog.prices, catalog.itemNames);
+    catalog.itemHeal ??= {};
+    ingestItemHeal(welcomeMsg?.itensNossos, catalog.itemHeal);
+    ingestItemHeal(welcomeMsg?.itensCompraveis, catalog.itemHeal);
 
     const hunts = welcomeMsg?.hunts;
     if (!hunts) return;

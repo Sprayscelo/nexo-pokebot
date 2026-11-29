@@ -71,7 +71,47 @@ export const DEFAULT_ITEM_PRICES = Object.freeze({
 
 // Cura de cada poção (HP fixo), conforme /assets/items.json do jogo.
 export const POTION_HEAL = Object.freeze({ 200: 60, 201: 150, 202: 400, 203: 1000, 204: 3000 });
-export const POTION_NAMES = Object.freeze({ 200: 'Small Potion', 201: 'Great Potion', 202: 'Ultra Potion', 203: 'Hyper Potion', 204: 'Ultimate Potion' });
+export const POTION_NAMES = Object.freeze({ 200: 'Small Potion', 201: 'Great Potion', 202: 'Ultra Potion', 203: 'Hyper Potion', 204: 'Ultimate Potion', 70070: 'Golden Potion' });
+
+/**
+ * Guarda a cura de cada poção vinda do jogo (itensNossos / itensCompraveis do welcome).
+ * O jogo informa `healAmount` (HP fixo) ou `healPct` (fração do HP máximo, 1 = cura total).
+ * A Golden Potion não está no items.json público; quando o servidor não manda o dado, usa-se o
+ * pressuposto de cura total (ver potionHealFor).
+ * @param {Array<object>|object} source Lista ou mapa de itens do welcome.
+ * @param {object} target Mapa destino { [id]: { amount?: number, pct?: number } }.
+ * @returns {void}
+ */
+export function ingestItemHeal(source, target) {
+    if (!source || !target) return;
+    const entries = Array.isArray(source) ? source.map((it) => [it?.id, it]) : Object.entries(source);
+    for (const [rawId, it] of entries) {
+        if (!it || typeof it !== 'object') continue;
+        const id = Number(it.id ?? rawId);
+        if (!Number.isInteger(id)) continue;
+        const amount = Number(it.healAmount);
+        const pct = Number(it.healPct);
+        if (pct > 0) target[id] = { pct: Math.min(1, pct) };
+        else if (amount > 0) target[id] = { amount };
+    }
+}
+
+/**
+ * HP que a poção cura num Pokémon com `maxHp`. Prioriza o dado do servidor, depois a tabela fixa;
+ * a Golden Potion, sem dado, é tratada como cura total (pressuposto, não confirmado pelo jogo).
+ * @param {number} id ID da poção.
+ * @param {number} maxHp HP máximo do Pokémon ativo.
+ * @param {object} [catalog] Catálogo com itemHeal.
+ * @returns {number} HP curado.
+ */
+export function potionHealFor(id, maxHp, catalog = {}) {
+    const info = catalog?.itemHeal?.[id];
+    if (info?.pct > 0) return info.pct * maxHp;
+    if (info?.amount > 0) return info.amount;
+    if (POTION_HEAL[id] > 0) return POTION_HEAL[id];
+    if (id === ITEM_IDS.GOLDEN_POTION) return maxHp;
+    return 0;
+}
 
 /**
  * Escolhe a poção compravel com menor gold por HP curado de verdade no Pokemon ativo.
@@ -93,7 +133,7 @@ export function pickOptimizedPotion(state, catalog = {}) {
     const room = (1 - thr) * maxHp;
     const ranked = BUYABLE_POTION_IDS.map((id) => {
         const price = Number(catalog?.itemPrices?.[id] ?? DEFAULT_ITEM_PRICES[id] ?? 0);
-        const useful = Math.min(POTION_HEAL[id] || 0, room);
+        const useful = Math.min(potionHealFor(id, maxHp, catalog), room);
         return { id, name: POTION_NAMES[id], price, useful, goldPerHp: useful > 0 && price > 0 ? price / useful : Infinity, keepsUp: useful >= maxHp * 0.1 };
     }).filter((p) => Number.isFinite(p.goldPerHp));
     if (ranked.length === 0) return null;

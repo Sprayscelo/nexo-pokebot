@@ -1,7 +1,7 @@
 // Restock otimizado de poções e modo de economia de Pokébolas.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickOptimizedPotion, resolveRestockPotionId, pickHeadlessBallForCorpse, resolveRestockBallId, evaluateHeadlessTick, applyPvpMessage, evaluatePvpQueue } from '../src/headless/protocol-engine.mjs';
+import { ingestItemHeal, potionHealFor, pickOptimizedPotion, resolveRestockPotionId, pickHeadlessBallForCorpse, resolveRestockBallId, evaluateHeadlessTick, applyPvpMessage, evaluatePvpQueue } from '../src/headless/protocol-engine.mjs';
 
 const stateWith = (maxHp, hpLimiar = 0.5) => ({
     activeId: 7,
@@ -26,6 +26,27 @@ test('poção otimizada: poção que cura menos de 10% do HP fica para o fim', (
     const best = pickOptimizedPotion(stateWith(2000));
     assert.notEqual(best.id, 200);
     assert.equal(best.ranked.at(-1).keepsUp, false);
+});
+
+test('poção otimizada: a Golden Potion entra na conta e vence com Pokémon de muito HP', () => {
+    const big = stateWith(40_000);
+    const best = pickOptimizedPotion(big);
+    assert.equal(best.id, 70070);
+    assert.ok(best.ranked.some((p) => p.id === 70070 && p.useful > 0));
+    assert.equal(pickOptimizedPotion(stateWith(8000)).id, 204);
+    assert.equal(resolveRestockPotionId(big, { potionOptimize: true }), 70070);
+});
+
+test('poção otimizada: cura da Golden vem do servidor (healPct/healAmount) quando informada', () => {
+    const catalog = { itemHeal: {} };
+    ingestItemHeal([{ id: 70070, healPct: 0.5 }, { id: 204, healAmount: 3000 }, { id: 5, name: 'x' }], catalog.itemHeal);
+    assert.equal(potionHealFor(70070, 20_000, catalog), 10_000);
+    assert.equal(potionHealFor(204, 20_000, catalog), 3000);
+    // 50% de 20000 = 10000 por 2500 (0,25/HP) ainda vence a Ultimate (0,5/HP)
+    assert.equal(pickOptimizedPotion(stateWith(40_000), catalog).id, 70070);
+    // Golden que cura só 1000 fixos fica atrás da Ultimate
+    const fraca = { itemHeal: { 70070: { amount: 1000 } } };
+    assert.equal(pickOptimizedPotion(stateWith(40_000), fraca).id, 204);
 });
 
 test('restock otimizado compra a poção escolhida e põe ela em 1º na fila do jogo', () => {

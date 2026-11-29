@@ -2932,6 +2932,11 @@ body.is-popout[data-popout="activity"] .log-list { max-height: calc(100vh - 200p
 .ch-chk:has(input:checked) { color: var(--text); border-color: color-mix(in srgb, var(--accent-hi) 50%, transparent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .ch-chk input { margin: 0; width: 12px; height: 12px; accent-color: var(--accent-hi); }
 .sound-event-sub { margin-left: 0; }
+.notify-kind-list { display: flex; flex-direction: column; }
+.notify-kind { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); }
+.notify-kind-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.notify-kind-txt b { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.notify-kind-txt span { font-size: var(--fs-xs); color: var(--dim); }
 .sound-more summary { cursor: pointer; font-size: var(--fs-sm); color: var(--muted); list-style: none; display: inline-flex; align-items: center; gap: 4px; }
 .sound-more summary::-webkit-details-marker { display: none; }
 .sound-more summary::before { content: '▸'; font-size: 10px; transition: transform var(--t-fast) ease; }

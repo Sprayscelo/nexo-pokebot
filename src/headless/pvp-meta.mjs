@@ -585,22 +585,28 @@ export function optimalSafariTickets(available) {
 }
 
 // ---------- Eventos: Raid e Showdown ----------
+// Semanais, no horário de Brasília (daysBrt: 0 = domingo): a Raid é na segunda às 16h e o
+// Showdown na quarta às 20h (as inscrições automáticas usam os mesmos dias).
 export const RAID_SCHEDULE = Object.freeze({
     name: 'Raid Gigantamax',
-    hoursBrt: Object.freeze([10, 14, 18, 22]),
+    daysBrt: Object.freeze([1]),
+    hoursBrt: Object.freeze([16]),
     durationMs: 30 * 60_000,
 });
 
 export const SHOWDOWN_SCHEDULE = Object.freeze({
     name: 'Showdown',
-    hoursBrt: Object.freeze([15, 21]),
+    daysBrt: Object.freeze([3]),
+    hoursBrt: Object.freeze([20]),
     durationMs: 30 * 60_000,
 });
 
-function nextOccurrenceForHourBrt(hourBrt, durationMs, nowMs) {
+function nextOccurrenceForHourBrt(hourBrt, durationMs, nowMs, daysBrt = null) {
     const nowBrtMs = nowMs - FUSO_BRASILIA_MS;
     const dayStartBrtMs = Math.floor(nowBrtMs / DIA_MS) * DIA_MS;
-    for (let d = 0; d <= 1; d++) {
+    for (let d = 0; d <= 7; d++) {
+        // dayStartBrtMs está deslocado para Brasília: o dia da semana sai por getUTCDay
+        if (daysBrt && !daysBrt.includes(new Date(dayStartBrtMs + d * DIA_MS).getUTCDay())) continue;
         const startsAt = dayStartBrtMs + d * DIA_MS + hourBrt * 3600_000 + FUSO_BRASILIA_MS;
         const endsAt = startsAt + durationMs;
         if (endsAt > nowMs) {
@@ -625,7 +631,7 @@ export function getUpcomingEvents(nowMs = Date.now()) {
     const events = [];
     for (const [type, sched] of [['raid', RAID_SCHEDULE], ['showdown', SHOWDOWN_SCHEDULE]]) {
         for (const hourBrt of sched.hoursBrt) {
-            const occ = nextOccurrenceForHourBrt(hourBrt, sched.durationMs, t);
+            const occ = nextOccurrenceForHourBrt(hourBrt, sched.durationMs, t, sched.daysBrt);
             if (occ) {
                 events.push({
                     type,
