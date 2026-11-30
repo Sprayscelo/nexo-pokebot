@@ -1417,7 +1417,7 @@ function renderSoundCard() {
     for (const [event, ev] of Object.entries(cfg.events || {})) {
         const tg = document.querySelector(`[data-snd-toggle="${event}"]`);
         if (tg) tg.checked = ev.enabled !== false;
-        for (const ch of ['toast', 'os']) {
+        for (const ch of ['toast', 'os', 'bell']) {
             const box = document.querySelector(`[data-alert-ch="${ch}"][data-alert-ev="${event}"]`);
             if (box) box.checked = ev[ch] !== false;
         }
@@ -1569,6 +1569,20 @@ async function playSoundEvent(event, { force = false } = {}) {
 async function initSoundControls() {
     if (!window.pokeHub.getSoundConfig) return;
     soundCfg = await window.pokeHub.getSoundConfig().catch(() => null);
+    // Canal "Sino": junto de Som / Hub / Windows em cada alerta (a lista do sino fica no topo do Hub)
+    document.querySelectorAll('.alert-channels').forEach((wrap) => {
+        const ev = wrap.querySelector('[data-alert-ev]')?.dataset.alertEv;
+        if (!ev || wrap.querySelector('[data-alert-ch="bell"]')) return;
+        const label = document.createElement('label');
+        label.className = 'ch-chk';
+        label.title = 'Guardar na lista do sino (aba Notificações)';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.dataset.alertCh = 'bell';
+        input.dataset.alertEv = ev;
+        label.append(input, document.createTextNode(' Sino'));
+        wrap.append(label);
+    });
     renderSoundCard();
 
     document.getElementById('sndEnabled')?.addEventListener('change', async (e) => {
@@ -3834,6 +3848,8 @@ function setToastPos(pos) {
     toastsEnabled = valid !== 'off';
     try {
         localStorage.setItem('nexo_toast_enabled', toastsEnabled ? '1' : '0');
+    // O sino tem canal próprio: guarda o aviso mesmo com o aviso flutuante (Hub) desligado
+    if (event) hubHook('bellFromToast', { event, text: text || card?.name || '', account });
         if (valid !== 'off') localStorage.setItem('nexo_toast_pos', valid);
     } catch { /* ignore */ }
     applyToastPosition();
