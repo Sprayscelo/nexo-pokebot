@@ -1,5 +1,6 @@
 // Motor puro para Treinador Automático (Exp. Share 70050 e Casas) e Sniper do Mercado da Comunidade (Gold/Gemas).
 import { taxaOrbDaVenda, findBestBikeUpgrade, CASA_XP_SHARE } from './pvp-meta.mjs';
+import { notaOf } from './economy-advisor.mjs';
 
 export const XP_SHARE_HELD_ID = 70050;
 export const XP_SHARE_HELD_COOLDOWN_MS = 60_000;
@@ -650,6 +651,8 @@ export function buildPokemonListingFrame(rule) {
         semOutland: false,
         nivelMin: String(minLevel),
         nivelMax: maxLevel > 0 ? String(maxLevel) : '',
+        notaMin: Number(rule?.minNota) > 0 ? String(rule.minNota) : '',
+        potenciaMin: Number(rule?.minPower) > 0 ? String(rule.minPower) : '',
         precoMin: '',
         precoMax: String(maxPrice),
         pagina: 0,
@@ -690,20 +693,21 @@ export function buildSniperPokemonQueries({
         const minLevel = Math.max(1, Math.floor(Number(rule.minLevel || 1) || 1));
         const maxLevel = Math.max(0, Math.floor(Number(rule.maxLevel || 0) || 0));
         const onlyShiny = rule.onlyShiny ? 1 : 0;
-        const key = `${currency}:${speciesId}:${speciesNameLow}:${minLevel}:${maxLevel}:${Math.round(maxPrice)}:${onlyShiny}`;
+        const frame = buildPokemonListingFrame(rule);
+        const key = JSON.stringify([currency, speciesId, speciesNameLow, minLevel, maxLevel, maxPrice, onlyShiny, frame.notaMin, frame.potenciaMin]);
         if (seen.has(key)) continue;
 
         if (!force && nowMs - (tracker.pokeQueryAt[key] || 0) < cooldownMs) continue;
         tracker.pokeQueryAt[key] = nowMs;
         seen.add(key);
-        commands.push(buildPokemonListingFrame(rule));
+        commands.push(frame);
         if (commands.length >= 5) break;
     }
 
     return commands;
 }
 
-function pokemonMatchesSniperRule(rule, { currency, price, level, speciesId, pokeName, isShiny }) {
+function pokemonMatchesSniperRule(rule, { currency, price, level, speciesId, pokeName, isShiny, nota, power, iv }) {
     const ruleCurrency = rule.currency === 'orb' ? 'orb' : 'gold';
     if (ruleCurrency !== currency) return false;
     if (price > Number(rule.maxPrice || 0)) return false;
@@ -713,6 +717,9 @@ function pokemonMatchesSniperRule(rule, { currency, price, level, speciesId, pok
     if (level < minLevel) return false;
     if (maxLevel > 0 && level > maxLevel) return false;
     if (rule.onlyShiny && !isShiny) return false;
+    if (Number(rule.minNota) > 0 && !(nota >= Number(rule.minNota))) return false;
+    if (Number(rule.minPower) > 0 && !(power >= Number(rule.minPower))) return false;
+    if (Number(rule.minIv) > 0 && !(iv >= Number(rule.minIv))) return false;
 
     const wantedSpeciesId = Math.max(0, Math.floor(Number(rule.speciesId || 0) || 0));
     const wantedName = String(rule.speciesName || '').trim().toLowerCase();
@@ -744,6 +751,7 @@ export function evaluateSniperPokemonListings({
     config = {},
     tracker = {},
     syncedNowMs = Date.now(),
+    species = null,
 } = {}) {
     tracker.alertedListings ??= new Map();
     tracker.attemptedListings ??= new Map();
@@ -799,6 +807,7 @@ export function evaluateSniperPokemonListings({
     let recheckRule = null;
 
     const simulatedBought = new Map(activeRules.map((r) => [r.id, Math.max(0, Math.floor(Number(r.boughtQty || 0) || 0))]));
+    const needsNota = activeRules.some((rule) => Number(rule.minNota) > 0);
 
     for (const listing of pokeListings) {
         const price = Number(listing.preco || 0);
@@ -812,12 +821,23 @@ export function evaluateSniperPokemonListings({
         const speciesId = Math.max(0, Math.floor(Number(ficha.speciesId ?? ficha.pokeId ?? listing.speciesId ?? listing.especieId ?? 0) || 0));
         const pokeName = String(ficha.nome || listing.nome || (speciesId > 0 ? `#${speciesId}` : 'Pokémon'));
         const isShiny = Boolean(ficha.shiny ?? listing.shiny);
+        const power = Number(ficha.potencia ?? ficha.power);
+        const ivValues = Object.values(ficha.ivs || {});
+        const iv = Number(ficha.ivTotal ?? ficha.iv ??
+            (ivValues.length === 6 && ivValues.every((value) => Number.isFinite(Number(value)))
+                ? ivValues.reduce((sum, value) => sum + Number(value), 0) : NaN));
+        const suppliedNota = ficha.nota ?? listing.nota;
+        const nota = suppliedNota != null
+            ? Number(suppliedNota)
+            : needsNota && Number.isFinite(iv)
+                ? notaOf({ ...ficha, iv }, species?.byId.get(speciesId), species?.ancestorsOf(speciesId)) ?? NaN
+                : NaN;
         const currency = listing.moeda === 'orb' ? 'orb' : 'gold';
         const currencyLabel = currency === 'orb' ? 'gemas' : 'gold';
 
         let matchedRule = null;
         for (const r of activeRules) {
-            if (!pokemonMatchesSniperRule(r, { currency, price, level, speciesId, pokeName, isShiny })) continue;
+            if (!pokemonMatchesSniperRule(r, { currency, price, level, speciesId, pokeName, isShiny, nota, power, iv })) continue;
             const prevStat = matchedRuleStats[r.id];
             if (!prevStat || price < prevStat.minPrice) {
                 matchedRuleStats[r.id] = { minPrice: price, bestLevel: level };

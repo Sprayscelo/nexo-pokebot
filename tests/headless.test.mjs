@@ -3748,6 +3748,48 @@ test('etapa1: selectObjectiveHunt pula hunts estagnadas quando ha outras pendent
     assert.equal(dec.targetSlug, 'outra');
 });
 
+test('topcatch: menor nível ordena as hunts antes do estágio e avança após cada captura semanal', () => {
+    const hunts = [
+        { slug: 'alto', nivel: 340, especies: [{ pokeId: 1 }] },
+        { slug: 'baixo', nivel: 6, especies: [{ pokeId: 6 }, { pokeId: 7 }] },
+        { slug: 'medio', level: 35, especies: [{ pokeId: 4 }] },
+        { slug: 'bloqueado', level: 600, especies: [{ pokeId: 25 }] },
+    ];
+    const speciesCatalog = new Map([[1, { pokeId: 1, stage: 0 }], [6, { pokeId: 6, stage: 2 }]]);
+    const options = {
+        mode: 'topcatch', focus: 'fast', hunts, speciesCatalog,
+        currentSlug: 'alto', trainerLevel: 500, activePokemonLevel: 500,
+    };
+    const capturedSet = new Set();
+    const route = ({ ...params } = {}) => selectObjectiveHunt({ ...options, capturedSet, ...params });
+    assert.equal(route().targetSlug, 'baixo');
+    capturedSet.add('6');
+    assert.equal(route({ currentSlug: 'baixo', activeTargetSlug: 'baixo', rotateAfterCatch: true }).targetSlug, 'medio');
+    capturedSet.add('4');
+    assert.equal(route({ currentSlug: 'medio', activeTargetSlug: 'medio', rotateAfterCatch: true }).targetSlug, 'baixo');
+    capturedSet.add('7');
+    assert.equal(route({ currentSlug: 'baixo', rotateAfterCatch: true }).targetSlug, 'alto');
+    capturedSet.add('1');
+    assert.equal(route().completed, true);
+});
+
+test('topcatch: usa o /hunt assim que há ranking e permite rotacionar para única alternativa estagnada', () => {
+    const options = {
+        mode: 'topcatch', focus: 'ouro', trainerLevel: 300,
+        currentSlug: 'baixo', activeTargetSlug: 'baixo',
+        hunts: [
+            { slug: 'baixo', nivel: 15, especies: [{ pokeId: 1 }] },
+            { slug: 'alto', nivel: 250, especies: [{ pokeId: 4 }] },
+        ],
+    };
+    assert.equal(selectObjectiveHunt({
+        ...options,
+        rotateAfterCatch: true,
+        staleSlugs: new Set(['alto']),
+        huntRanking: [{ slug: 'baixo', goldH: 500 }, { slug: 'alto', goldH: 800 }],
+    }).targetSlug, 'alto');
+});
+
 test('topcatch com pokemon caido no chao passa pelo Centro Medico para trocar de mapa sem travar', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pokebot-tc-corpse-'));
     try {

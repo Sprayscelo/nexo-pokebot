@@ -319,6 +319,28 @@ test('sniper pokemon: filtra por nivel, especie, shiny, retencao, reserva e anun
     assert.ok(res.hits.some((h) => h.listingId === 'p_mew_shiny' && h.bought === false && h.shiny === true));
 });
 
+test('sniper pokemon: nota decimal, potência e IV são independentes do nível de treino', () => {
+    const rule = { id: 'nota', kind: 'pokemon', maxPrice: 90, minNota: 3.5, minPower: 4, minIv: 140 };
+    const queries = buildSniperPokemonQueries({
+        rules: [rule, { ...rule, id: 'nota4', minNota: 4 }], force: true,
+    });
+    assert.deepEqual(queries.map(({ notaMin, potenciaMin, nivelMin }) => [notaMin, potenciaMin, nivelMin]),
+        [['3.5', '4', '1'], ['4', '4', '1']]);
+    const listing = (id, ficha) => ({ id, tipo: 'pokemon', preco: 50, moeda: 'gold', ficha });
+    const good = { level: 10, nota: 3.5, potencia: 4, ivs: { hp: 25, atk: 25, def: 25, spAtk: 25, spDef: 25, speed: 25 } };
+    const { hits } = evaluateSniperPokemonListings({
+        rules: [rule],
+        linhas: [
+            listing('treinado', { ...good, level: 1000, nota: 3.49 }),
+            listing('sem-nota', { ...good, nota: undefined, level: 1000 }),
+            listing('p3', { ...good, potencia: 3 }),
+            listing('iv-baixo', { ...good, iv: 139 }),
+            listing('nota-suficiente', good),
+        ],
+    });
+    assert.deepEqual(hits.map((hit) => hit.listingId), ['nota-suficiente']);
+});
+
 test('gui: bridge WS integra Sniper de Pokemon por nivel ponta a ponta', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'pokebot-pk-sn-'));
     try {

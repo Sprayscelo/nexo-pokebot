@@ -2160,7 +2160,8 @@ export function selectObjectiveHunt({
 
     for (const h of hunts || []) {
         if (!h?.slug) continue;
-        if (lvl > 0 && Number(h.nivel || 0) > lvl) continue;
+        const huntLevel = Number(h.nivel ?? h.level ?? 0) || 0;
+        if (lvl > 0 && huntLevel > lvl) continue;
         let missing;
         let bestiaryClosestRemaining = Infinity;
         if (mode === 'bestiary') {
@@ -2194,12 +2195,12 @@ export function selectObjectiveHunt({
         const metricValue = r ? Number(r[metricKey] ?? r.value ?? 0) : 0;
         const unsafe = r
             ? Boolean(r.unsafe)
-            : (pkLvl > 0 && Number(h.nivel || 0) > Math.max(pkLvl * 1.15, pkLvl + 15));
+            : (pkLvl > 0 && huntLevel > Math.max(pkLvl * 1.15, pkLvl + 15));
         const item = {
             hunt: h,
             slug: h.slug,
             name: h.nome || h.slug,
-            level: Number(h.nivel || 0),
+            level: huntLevel,
             missing,
             bestiaryClosestRemaining,
             easyStageCeiling,
@@ -2231,14 +2232,16 @@ export function selectObjectiveHunt({
 
     const safePool = candidates.filter((c) => !c.unsafe);
     const eligiblePool = safePool.length > 0 ? safePool : candidates;
-    const freshPool = staleSlugs instanceof Set && staleSlugs.size > 0
-        ? eligiblePool.filter((c) => !staleSlugs.has(c.slug))
-        : [];
-    const basePool = freshPool.length > 0 ? freshPool : eligiblePool;
+    // A exclusão da hunt recém-capturada vem antes da preferência por
+    // rotas sem estagnação. Assim ainda é possível alternar entre duas hunts.
     const alternatives = mode === 'topcatch' && rotateAfterCatch
-        ? basePool.filter((candidate) => candidate.slug !== currentSlug)
+        ? eligiblePool.filter((candidate) => candidate.slug !== currentSlug)
         : [];
-    const pool = alternatives.length ? alternatives : basePool;
+    const basePool = alternatives.length ? alternatives : eligiblePool;
+    const freshPool = staleSlugs instanceof Set && staleSlugs.size > 0
+        ? basePool.filter((c) => !staleSlugs.has(c.slug))
+        : [];
+    const pool = freshPool.length > 0 ? freshPool : basePool;
 
     const easyCmp = (a, b) => {
         if (!useEasyStage) return 0;
@@ -2257,8 +2260,8 @@ export function selectObjectiveHunt({
         );
     } else if (focus === 'fast') {
         pool.sort((a, b) =>
-            easyCmp(a, b) ||
             (a.level - b.level) ||
+            easyCmp(a, b) ||
             (b.missing.length - a.missing.length) ||
             (b.metricValue - a.metricValue) ||
             a.name.localeCompare(b.name)
@@ -2272,7 +2275,7 @@ export function selectObjectiveHunt({
             (a.level - b.level)
         );
     } else {
-        // Sem /hunt instalado: prioriza nivel mais alto seguro (melhor XP/ouro) ate o nivel do Pokemon ativo
+        // Sem ranking, aproveita as hunts de maior nível entre as opções seguras.
         pool.sort((a, b) =>
             easyCmp(a, b) ||
             (b.level - a.level) ||

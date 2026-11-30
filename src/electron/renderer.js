@@ -212,42 +212,33 @@ function wvScaleGet() {
     return GAME_SCALE_DEFAULT;
 }
 function wvLayoutGet() {
-    try { return localStorage.getItem('nexo.wvLayout') === 'mobile' ? 'mobile' : 'desktop'; } catch { return 'desktop'; }
-}
-// O pokeidle tem três layouts pela largura efetiva (largura da tela / zoom): até 720px é o móvel
-// (preenche a tela), acima de 1100px o de desktop, e no meio um de tablet que vira página de rolagem
-// com o mapa preso em 62% da altura e um vazio preto embaixo. A conta nunca pode cair no meio.
-const GAME_MOBILE_MAX_W = 720;
-const GAME_TABLET_MAX_W = 1100;
-const GAME_MAX_ZOOM_IN = 1.4;
-// Abaixo disso o desktop fica ilegível: numa tela estreita vale mais o layout de celular.
-const GAME_DESKTOP_MIN_ZOOM = 0.55;
-function gameZoomFor(width, height, scale, layout = 'desktop') {
-    let z = scale > 0 ? scale / 100 : (height > 0 ? Math.max(0.6, Math.min(1, height / 700)) : 1);
-    // Telas baixas: afasta o zoom para o mapa caber (altura de referência ~640px).
-    if (scale > 0 && height > 0) z = Math.min(z, Math.max(0.5, height / 640));
-    z = Math.round(z * 20) / 20;
-    if (!(width > 0)) return z;
-    const zMobile = Math.ceil((width / GAME_MOBILE_MAX_W) * 20) / 20;
-    if (layout === 'mobile' && zMobile <= GAME_MAX_ZOOM_IN) return zMobile;
-    const eff = width / z;
-    if (eff <= GAME_MOBILE_MAX_W || eff > GAME_TABLET_MAX_W) return z;
-    // Zona do tablet: prefere afastar até o desktop e só cai no celular se o desktop ficar pequeno demais.
-    let zDesk = Math.floor((width / GAME_TABLET_MAX_W) * 20) / 20;
-    while (zDesk > 0.3 && width / zDesk <= GAME_TABLET_MAX_W) zDesk -= 0.05;
-    zDesk = Math.round(zDesk * 100) / 100;
-    if (zDesk >= GAME_DESKTOP_MIN_ZOOM) return Math.min(zDesk, z);
-    if (zMobile <= GAME_MAX_ZOOM_IN) return Math.max(z, zMobile);
-    return zDesk;
+    try {
+        const value = localStorage.getItem('nexo.wvLayout');
+        if (value === 'mobile' || value === 'desktop') return value;
+    } catch { /* ignore */ }
+    return 'auto';
 }
 function applyWebviewZoom(acc) {
     const wv = webviews.get(acc);
     const body = $(`wv-body-${acc}`);
     if (!wv || !body || !wv.__ready) return;
-    const z = gameZoomFor(body.clientWidth, body.clientHeight, wvScaleGet(), wvLayoutGet());
-    if (wv.__zoom === z) return;
-    try { wv.setZoomFactor(z); wv.__zoom = z; } catch { /* ainda carregando */ }
-    document.querySelector(`[data-slot-act="scale"][data-slot="${acc}"]`)?.setAttribute('data-zoom', `${Math.round(z * 100)}%`);
+    const viewport = window.nexoGameViewport(body.clientWidth, body.clientHeight, wvScaleGet(), wvLayoutGet());
+    if (!viewport) return;
+    const width = `${viewport.width}px`;
+    if (wv.style.width !== width) wv.style.width = width;
+    body.classList.toggle('wv-scroll-game', viewport.scroll);
+    if (wv.__zoom !== viewport.zoom) {
+        try { wv.setZoomFactor(viewport.zoom); wv.__zoom = viewport.zoom; } catch { return; }
+    }
+    if (wv.__mobileLayout !== viewport.mobile) {
+        const mobile = viewport.mobile;
+        wv.__mobileLayout = mobile;
+        wv.executeJavaScript(window.nexoGameMobileScript(mobile)).catch(() => {
+            if (wv.__mobileLayout === mobile) wv.__mobileLayout = null;
+        });
+    }
+    const button = document.querySelector(`[data-slot-act="scale"][data-slot="${acc}"]`);
+    if (button) button.dataset.zoom = `${Math.round(viewport.zoom * 100)}%`;
 }
 function refreshAllWebviewZoom() {
     for (const acc of webviews.keys()) applyWebviewZoom(acc);
@@ -258,7 +249,7 @@ function setWebviewScale(pct) {
     refreshAllWebviewZoom();
 }
 function setWebviewLayout(mode) {
-    try { localStorage.setItem('nexo.wvLayout', mode === 'mobile' ? 'mobile' : 'desktop'); } catch { /* ignore */ }
+    try { localStorage.setItem('nexo.wvLayout', ['mobile', 'desktop'].includes(mode) ? mode : 'auto'); } catch { /* ignore */ }
     refreshAllWebviewZoom();
 }
 function cycleWebviewScale() {
@@ -283,13 +274,17 @@ const PK_XP_PROBE_JS = `(() => {
   const w = bar.querySelector('.fill')?.style?.width;
   return w && w.endsWith('%') ? { cur: 0, max: 0, pct: parseFloat(w) } : null;
 })()`;
-async function pollPokemonXp() {
+const pokemonXpInFlight = new Set();
+function pollPokemonXp() {
     for (const [acc, wv] of webviews) {
-        if (!wv.__ready) continue;
-        try {
-            const r = await wv.executeJavaScript(PK_XP_PROBE_JS);
+        if (!wv.__ready || pokemonXpInFlight.has(wv)) continue;
+        pokemonXpInFlight.add(wv);
+        wv.executeJavaScript(PK_XP_PROBE_JS).then((r) => {
+            if (webviews.get(acc) !== wv) return;
             if (r && Number.isFinite(r.pct)) window.nexoPkXp[acc] = r; else delete window.nexoPkXp[acc];
-        } catch { delete window.nexoPkXp[acc]; }
+        }).catch(() => {
+            if (webviews.get(acc) === wv) delete window.nexoPkXp[acc];
+        }).finally(() => pokemonXpInFlight.delete(wv));
     }
 }
 setInterval(() => { void pollPokemonXp(); }, 2_500);
@@ -325,6 +320,7 @@ async function openEmbeddedForAccount(acc) {
         try { wv.setAudioMuted(isAccountMuted(acc)); } catch { /* ignore */ }
         wv.__ready = true;
         wv.__zoom = null;
+        wv.__mobileLayout = null;
         applyWebviewZoom(acc);
         // Lê o XP logo depois de o jogo carregar, sem esperar o próximo ciclo de 2,5 s.
         setTimeout(() => { void pollPokemonXp(); }, 1_200);
@@ -421,8 +417,10 @@ async function closeAllEmbeddedToHeadless(targetMode = 'panel-only') {
     }
 }
 
+let accountRenderPending = false;
 function selectAccount(acc) {
     if (!ACCOUNTS.includes(acc)) return;
+    if (acc === activeAccount) return;
     activeAccount = acc;
     for (const id of ACCOUNTS) {
         const tab = document.querySelector(`.acc-tab[data-acc="${id}"]`);
@@ -438,7 +436,20 @@ function selectAccount(acc) {
     lastAutoColSig = '';
     lastHuntRankSig = '';
     lastOwnListingsSig = '';
-    renderAll();
+    if (viewMode !== 'split' || webviews.size < 2 || $('automationSettings')?.open) {
+        renderAll();
+        return;
+    }
+    if (accountRenderPending) return;
+    accountRenderPending = true;
+    const pane = document.querySelector('.control-pane');
+    if (pane) pane.inert = true;
+    // O webview ativo muda neste quadro. Refazer os controles da outra conta
+    // depois da pintura também evita que um clique use os valores antigos.
+    requestAnimationFrame(() => setTimeout(() => {
+        accountRenderPending = false;
+        try { renderAll(); } finally { if (pane) pane.inert = false; }
+    }, 0));
 }
 
 // ===== Grade livre, som por conta e Paineis 2x2 =====
@@ -739,10 +750,6 @@ function applyGridLayout() {
     const stage = $('browserStage');
     if (!stage) return;
     const inGrid = viewMode === 'grid';
-    for (const acc of ACCOUNTS) {
-        const bar = $(`wv-slot-${acc}`)?.querySelector('.wv-bar');
-        if (bar) bar.draggable = inGrid;
-    }
     if (!inGrid) {
         delete stage.dataset.layout;
         stage.style.gridTemplateColumns = '';
@@ -1051,59 +1058,59 @@ function wireGridGutter(el, axis) {
 
 function wireGridDrag() {
     const stage = $('browserStage');
-    let dragAcc = 0;
-    const clearMarks = () => {
-        stage.classList.remove('dragging');
-        document.querySelectorAll('.wv-slot.drag-src, .wv-slot.drag-over').forEach((el) => {
-            el.classList.remove('drag-src', 'drag-over');
-        });
-    };
     for (const acc of ACCOUNTS) {
         const slot = $(`wv-slot-${acc}`);
         const bar = slot?.querySelector('.wv-bar');
         if (!slot || !bar) continue;
-        bar.addEventListener('dragstart', (ev) => {
-            if (viewMode !== 'grid' || ev.target.closest?.('button')) {
-                ev.preventDefault();
-                return;
-            }
-            dragAcc = acc;
-            ev.dataTransfer.effectAllowed = 'move';
-            try { ev.dataTransfer.setData('text/plain', String(acc)); } catch { /* ignore */ }
-            stage.classList.add('dragging');
-            slot.classList.add('drag-src');
-        });
-        bar.addEventListener('dragend', () => {
-            dragAcc = 0;
-            clearMarks();
-        });
-        slot.addEventListener('dragover', (ev) => {
-            if (!dragAcc || dragAcc === acc) return;
-            ev.preventDefault();
-            ev.dataTransfer.dropEffect = 'move';
-            slot.classList.add('drag-over');
-        });
-        slot.addEventListener('dragleave', (ev) => {
-            if (!slot.contains(ev.relatedTarget)) slot.classList.remove('drag-over');
-        });
-        slot.addEventListener('drop', (ev) => {
-            ev.preventDefault();
-            const from = dragAcc;
-            dragAcc = 0;
-            clearMarks();
-            if (!from || from === acc) return;
-            const order = getEffectiveAccountOrder();
-            const i = order.indexOf(from);
-            const j = order.indexOf(acc);
-            if (i < 0 || j < 0) return;
-            [order[i], order[j]] = [order[j], order[i]];
-            gridState.order = order;
-            accSortMode = 'manual';
-            saveAccSortMode();
-            saveGridState();
-            applyAccountTabOrder();
-            applyGridLayout();
-            renderPanelsGrid();
+        bar.addEventListener('pointerdown', (ev) => {
+            if (viewMode !== 'grid' || ev.button !== 0 || ev.target.closest('button, a, input, select')) return;
+            const { pointerId, clientX, clientY } = ev;
+            let order = null;
+            let target = null;
+            const findTarget = (e) => ACCOUNTS.find((id) => {
+                const candidate = $(`wv-slot-${id}`);
+                if (id === acc || !candidate || candidate.classList.contains('grid-hidden')) return false;
+                const rect = candidate.getBoundingClientRect();
+                return e.clientX >= rect.left && e.clientX < rect.right && e.clientY >= rect.top && e.clientY < rect.bottom;
+            });
+            const move = (e) => {
+                if (e.pointerId !== pointerId) return;
+                if (!order) {
+                    if (Math.hypot(e.clientX - clientX, e.clientY - clientY) < 5) return;
+                    order = getEffectiveAccountOrder();
+                }
+                stage.classList.add('dragging');
+                slot.classList.add('drag-src');
+                target?.classList.remove('drag-over');
+                target = $(`wv-slot-${findTarget(e)}`);
+                target?.classList.add('drag-over');
+            };
+            const end = (e) => {
+                if (e.pointerId !== pointerId) return;
+                bar.removeEventListener('pointermove', move);
+                bar.removeEventListener('pointerup', end);
+                bar.removeEventListener('lostpointercapture', end);
+                target?.classList.remove('drag-over');
+                slot.classList.remove('drag-src');
+                stage.classList.remove('dragging');
+                if (!order || e.type !== 'pointerup') return;
+                const destination = findTarget(e);
+                if (!destination) return;
+                const index = order.indexOf(destination);
+                order.splice(order.indexOf(acc), 1);
+                order.splice(index, 0, acc);
+                gridState.order = order;
+                accSortMode = 'manual';
+                saveAccSortMode();
+                saveGridState();
+                applyAccountTabOrder();
+                applyGridLayout();
+                renderGridToolbar();
+            };
+            bar.setPointerCapture(pointerId);
+            bar.addEventListener('pointermove', move);
+            bar.addEventListener('pointerup', end);
+            bar.addEventListener('lostpointercapture', end);
         });
     }
 }
@@ -1820,33 +1827,6 @@ function initGridControls() {
         saveDismissedAlerts();
         renderTopIntelBar(snapshots[activeAccount]);
     });
-    $('browserStage')?.addEventListener('click', (ev) => {
-        const densBtn = ev.target.closest('button[data-sum-density]');
-        if (densBtn) {
-            const acc = Number(densBtn.dataset.slot || densBtn.closest('.wv-summary')?.dataset?.slot || 0);
-            const nextDensity = densBtn.dataset.sumDensity;
-            if (ACCOUNTS.includes(acc) && SUMMARY_DENSITY_MODES.includes(nextDensity)) {
-                const bucket = getSlotSidebarBucket();
-                slotSidebarState[bucket][acc].density = nextDensity;
-                saveSlotSidebarState();
-                applySummaryLayout();
-            }
-            return;
-        }
-        const posBtn = ev.target.closest('[data-sum-pos]');
-        if (!posBtn) return;
-        const acc = Number(posBtn.dataset.slot || posBtn.closest('.wv-summary')?.dataset?.slot || 0);
-        const pos = posBtn.dataset.sumPos;
-        if (!ACCOUNTS.includes(acc)) return;
-        const bucket = getSlotSidebarBucket();
-        if (pos === 'close') {
-            slotSidebarState[bucket][acc].dock = 'off';
-        } else if (SUMMARY_DOCK_MODES.includes(pos)) {
-            slotSidebarState[bucket][acc].dock = pos;
-        }
-        saveSlotSidebarState();
-        applySummaryLayout();
-    });
     wireGridGutter($('gridGutterV'), 'v');
     wireGridGutter($('gridGutterH'), 'h');
     wireSummaryResizers();
@@ -1899,6 +1879,7 @@ function setViewMode(mode, { skipAutoClose = false } = {}) {
     renderGridToolbar();
     renderPanelsGrid();
     hubHook('afterViewMode', mode);
+    if (mode === 'split' || mode === 'panel-only') scheduleSubtabRender();
 }
 
 // A aba aparece no mesmo quadro do clique; o refresh dos dados vem no quadro
@@ -2259,7 +2240,7 @@ function renderConfigModePreview() {
 
 function renderTopTabsAndSlots() {
     applyAccountTabOrder();
-    if (viewMode === 'grid' && accSortMode !== 'manual') {
+    if (viewMode === 'grid' && accSortMode !== 'manual' && !$('browserStage')?.classList.contains('dragging')) {
         applyGridLayout();
     }
     for (const acc of ACCOUNTS) {
@@ -2673,6 +2654,7 @@ function renderActiveAccountPanel() {
     }
     renderTrainerCard(data);
     renderSniperCard(data);
+    renderAuctionCard(data.auction, activeAccount);
     renderAdvisorCard(data);
     renderGameIntel(data);
 
@@ -2784,6 +2766,72 @@ function renderTrainerCard(data) {
     }
 }
 
+let auctionCardAccount = 0;
+let auctionLotsSignature = '';
+let auctionActionPending = false;
+function renderAuctionCard(auction, acc) {
+    const select = $('auctionLot');
+    if (!select) return;
+    const lots = auction?.lots || [];
+    const signature = JSON.stringify([acc, lots.map(({ id, name, shiny }) => [id, name, shiny])]);
+    if (signature !== auctionLotsSignature) {
+        auctionLotsSignature = signature;
+        const selected = auctionCardAccount === acc ? select.value : '';
+        if (auctionCardAccount !== acc) {
+            $('auctionCap').value = '';
+            $('auctionSearch').value = '';
+        }
+        auctionCardAccount = acc;
+        select.replaceChildren(new Option('Escolher lote', ''), ...lots.map((lot) =>
+            new Option(`${lot.shiny ? '★ ' : ''}${lot.name} · #${lot.id}`, String(lot.id))));
+        select.value = lots.some((lot) => String(lot.id) === selected) ? selected : '';
+    }
+    const selectedLot = lots.find((lot) => String(lot.id) === select.value);
+    setText($('auctionLotDetails'), selectedLot
+        ? `${selectedLot.minimum != null ? `Mínimo ${fmtNum(selectedLot.minimum)} Gemas · ` : ''}${selectedLot.leading ? 'Você está liderando · ' : ''}Até ${new Date(selectedLot.endsAt).toLocaleString('pt-BR')}`
+        : '');
+    const plan = auction?.plan;
+    $('auctionArm').disabled = !selectedLot || selectedLot.endsAt <= Date.now() || Boolean(plan || auction?.pending || auctionActionPending);
+    $('auctionStop').disabled = !plan || auctionActionPending;
+    setText($('auctionStatus'), [plan ? `Lote #${plan.id} · teto ${fmtNum(plan.cap)} Gemas` : '', auction?.note].filter(Boolean).join(' · '));
+}
+
+function wireAuctionCard() {
+    const refresh = () => renderAuctionCard(snapshots[activeAccount]?.auction, activeAccount);
+    const run = async (action, payload) => {
+        if (auctionActionPending) return;
+        auctionActionPending = true;
+        refresh();
+        try {
+            const result = await sendAction(action, payload);
+            if (result?.ok) return;
+        } catch { /* show feedback below */ }
+        finally {
+            auctionActionPending = false;
+            refresh();
+        }
+        showToast({ kind: 'warn', title: 'Leilão', text: 'Ação indisponível. Confira a conexão, o lote e o teto.' });
+    };
+    $('auctionSearchForm')?.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        void run('auction-list', { search: $('auctionSearch').value });
+    });
+    $('auctionMine')?.addEventListener('click', () => void run('auction-list', { mine: true }));
+    $('auctionLot')?.addEventListener('change', refresh);
+    $('auctionBidForm')?.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        if ($('auctionArm').disabled) return;
+        const id = Number($('auctionLot').value);
+        const cap = Number($('auctionCap').value);
+        const lot = snapshots[activeAccount]?.auction?.lots?.find((entry) => entry.id === id);
+        if (!lot || !Number.isSafeInteger(cap) || cap < 1) return;
+        if (window.confirm(`Ativar lances de até ${fmtNum(cap)} Gemas no total para ${lot.name} (lote #${id})?`)) {
+            void run('auction-arm', { id, cap });
+        }
+    });
+    $('auctionStop')?.addEventListener('click', () => void run('auction-stop'));
+}
+
 function renderSniperCard(data) {
     const sn = data?.sniper;
     const cfg = data?.config || {};
@@ -2825,7 +2873,7 @@ function renderSniperCard(data) {
 
     const rules = Array.isArray(sn.rules) ? sn.rules : [];
     const hits = Array.isArray(sn.recentHits) ? sn.recentHits : [];
-    const snSig = `${activeAccount}|${rules.map((r) => `${r.id}:${r.kind || 'item'}:${r.speciesId || 0}:${r.speciesName || ''}:${r.minLevel || 1}:${r.maxLevel || 0}:${r.onlyShiny ? 1 : 0}:${r.maxPrice}:${r.maxQty}:${r.boughtQty}:${r.autoBuy}:${r.enabled}:${r.currentMinPrice}:${r.pendingQty || 0}`).join(';')}|${hits.length}:${hits[0]?.ts || 0}:${hits.slice(0, 6).map((h) => h.status || '').join(',')}`;
+    const snSig = `${activeAccount}|${JSON.stringify(rules)}|${hits.length}:${hits[0]?.ts || 0}:${hits.slice(0, 6).map((h) => h.status || '').join(',')}`;
     if (snSig !== lastSniperSig) {
         lastSniperSig = snSig;
         const rList = $('sniperRulesList');
@@ -2843,9 +2891,15 @@ function renderSniperCard(data) {
                     const titleTxt = isPoke
                         ? (r.speciesName || (r.speciesId > 0 ? `Espécie #${r.speciesId}` : 'Qualquer Pokémon'))
                         : (r.itemName || `Item #${r.itemId}`);
-                    const lvlTxt = isPoke
-                        ? (r.maxLevel > 0 ? `Nv ${fmtNum(r.minLevel || 1)}-${fmtNum(r.maxLevel)} · ` : `Nv ≥ ${fmtNum(r.minLevel || 1)} · `)
-                        : '';
+                    const filters = [];
+                    if (isPoke) {
+                        if (r.minNota > 0) filters.push(`Nota ≥ ${Number(r.minNota).toLocaleString('pt-BR')}`);
+                        if (r.minPower > 0) filters.push(`Potência ≥ ${fmtNum(r.minPower)}`);
+                        if (r.minIv > 0) filters.push(`IV total ≥ ${fmtNum(r.minIv)}`);
+                        if (r.maxLevel > 0) filters.push(`Treino ${fmtNum(r.minLevel || 1)}–${fmtNum(r.maxLevel)}`);
+                        else if (r.minLevel > 1) filters.push(`Treino ≥ ${fmtNum(r.minLevel)}`);
+                    }
+                    filters.push(`Máx ${fmtNum(r.maxPrice)} ${moedaTxt}`);
                     return `<li class="sniper-rule-row">` +
                         `<div class="sniper-rule-main">` +
                         `<div class="sniper-rule-head"><b>${escapeHtml(titleTxt)}</b>` +
@@ -2853,7 +2907,7 @@ function renderSniperCard(data) {
                         `${isPoke && r.onlyShiny ? '<span class="sniper-tag shiny">SHINY</span>' : ''}` +
                         `<span class="sniper-tag${r.currency === 'orb' ? ' orb' : ''}">${moedaTxt.toUpperCase()}</span>` +
                         `${r.autoBuy ? '<span class="sniper-tag auto">AUTO</span>' : '<span class="sniper-tag">AVISO</span>'}</div>` +
-                        `<div class="sniper-rule-sub">${lvlTxt}Máx ${fmtNum(r.maxPrice)} ${moedaTxt}${minTxt}${avgTxt}${qtyTxt}</div></div>` +
+                        `<div class="sniper-rule-sub">${filters.join(' · ')}${minTxt}${avgTxt}${qtyTxt}</div></div>` +
                         `<div class="sniper-rule-acts">` +
                         `<button type="button" class="btn sm" data-sn-act="toggle-auto" data-sn-id="${escapeHtml(r.id)}" title="Alternar compra automática / só avisar">${r.autoBuy ? 'Auto' : 'Aviso'}</button>` +
                         `<button type="button" class="btn sm" data-sn-act="toggle-on" data-sn-id="${escapeHtml(r.id)}" title="Ativar/pausar regra">${r.enabled !== false ? 'Ativa' : 'Pausada'}</button>` +
@@ -5869,7 +5923,7 @@ function renderAllInner() {
     renderTopTabsAndSlots();
     renderPanelsGrid();
     if (viewMode === 'grid') renderGridToolbar();
-    renderActiveAccountPanel();
+    if (viewMode !== 'grid' || $('automationSettings')?.open) renderActiveAccountPanel();
     hubHook('afterRender');
 }
 
@@ -5900,6 +5954,7 @@ async function pollSnapshots() {
 }
 
 function wireEvents() {
+    wireAuctionCard();
     const updPop = $('updatePopover');
     const updToggle = $('btnUpdateToggle');
     const setUpdateOpen = (open) => {
@@ -6247,6 +6302,7 @@ function wireEvents() {
         $('sniperPokeInput')?.classList.toggle('hidden', !isPoke);
         $('sniperMinLevel')?.classList.toggle('hidden', !isPoke);
         $('sniperMaxLevel')?.classList.toggle('hidden', !isPoke);
+        for (const id of ['sniperMinNota', 'sniperMinPower', 'sniperMinIv']) $(id)?.classList.toggle('hidden', !isPoke);
         $('sniperOnlyShinyWrap')?.classList.toggle('hidden', !isPoke);
     };
     $('sniperTargetKind')?.addEventListener('change', syncSniperModeInputs);
@@ -6264,6 +6320,9 @@ function wireEvents() {
         const curRules = [...(snapshots[activeAccount]?.config?.sniperRules || [])];
 
         if (kind === 'pokemon') {
+            for (const id of ['sniperMinNota', 'sniperMinPower', 'sniperMinIv', 'sniperMinLevel', 'sniperMaxLevel']) {
+                if ($(id) && !$(id).reportValidity()) return;
+            }
             const rawSp = String($('sniperPokeInput')?.value || '').trim();
             const minRaw = String($('sniperMinLevel')?.value || '').trim();
             const maxRaw = String($('sniperMaxLevel')?.value || '').trim();
@@ -6271,6 +6330,10 @@ function wireEvents() {
             const maxLevel = maxRaw === '' ? 0 : Math.floor(Number(maxRaw));
             if (!Number.isFinite(minLevel) || minLevel < 1) {
                 showToast({ kind: 'warn', title: 'Sniper Pokémon', text: 'Informe um nível mínimo válido (≥ 1).' });
+                return;
+            }
+            if (maxLevel > 0 && maxLevel < minLevel) {
+                showToast({ kind: 'warn', title: 'Sniper Pokémon', text: 'O máximo de treino deve ser maior ou igual ao mínimo.' });
                 return;
             }
             const speciesList = snapshots[activeAccount]?.sniper?.marketSpecies || [];
@@ -6293,6 +6356,9 @@ function wireEvents() {
                 speciesName,
                 minLevel,
                 maxLevel: Number.isFinite(maxLevel) && maxLevel >= minLevel ? maxLevel : 0,
+                minNota: Number($('sniperMinNota')?.value || 0),
+                minPower: Number($('sniperMinPower')?.value || 0),
+                minIv: Number($('sniperMinIv')?.value || 0),
                 onlyShiny: Boolean($('sniperOnlyShiny')?.checked),
                 currency,
                 maxPrice,

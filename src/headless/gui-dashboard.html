@@ -229,6 +229,25 @@
         </div>
 
         <div class="card">
+          <h2>Leilão dos Banidos</h2>
+          <p class="sub">Lance mínimo automático em um lote por conta. Pokémon leiloados causam 10% menos dano.</p>
+          <form id="auctionSearchForm" class="field">
+            <label for="auctionSearch">Buscar Pokémon</label>
+            <input id="auctionSearch" maxlength="40" />
+            <div><button type="submit">Buscar lotes</button> <button type="button" id="auctionMine">Meus lances</button></div>
+          </form>
+          <form id="auctionBidForm" class="field">
+            <label for="auctionLot">Lote</label>
+            <select id="auctionLot" required><option value="">Busque lotes para começar</option></select>
+            <div class="sub" id="auctionLotDetails"></div>
+            <label for="auctionCap">Lance total máximo (Gemas)</label>
+            <input id="auctionCap" type="number" min="2" step="1" required />
+            <div><button type="submit" id="auctionArm" disabled>Ativar lances</button> <button type="button" id="auctionStop" disabled>Desligar</button></div>
+          </form>
+          <div class="sub" id="auctionStatus" role="status"></div>
+        </div>
+
+        <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
             <h2 style="margin:0;">Desempenho &amp; Eficiencia</h2>
             <button type="button" onclick="postAction('reset-stats')" style="padding:4px 9px;font-size:11px;">Zerar sessao</button>
@@ -547,6 +566,74 @@
       return { ok: res.ok && json.ok !== false, json };
     }
 
+    const auctionLot = document.getElementById('auctionLot');
+    const auctionStatus = document.getElementById('auctionStatus');
+    const auctionArm = document.getElementById('auctionArm');
+    const auctionStop = document.getElementById('auctionStop');
+    const auctionLotDetails = document.getElementById('auctionLotDetails');
+    let auctionLots = [];
+    let auctionPlan = null;
+    let auctionPending = false;
+    let auctionListSignature = '';
+    let auctionFeedback = '';
+
+    function updateAuctionSelection() {
+      const lot = auctionLots.find((entry) => String(entry.id) === auctionLot.value);
+      auctionArm.disabled = !lot || lot.endsAt <= Date.now() || Boolean(auctionPlan) || auctionPending;
+      auctionLotDetails.textContent = lot
+        ? `Próximo mínimo: ${lot.minimum ?? '—'} Gemas · Encerra ${new Date(lot.endsAt).toLocaleString('pt-BR')}${lot.leading ? ' · Você está liderando' : ''}`
+        : '';
+    }
+
+    async function auctionAction(action, payload) {
+      auctionFeedback = '';
+      try {
+        const result = await postAction(action, { payload });
+        if (result.ok && result.json.snapshot) renderAuction(result.json.snapshot.auction);
+        if (!result.ok) throw new Error('ação recusada');
+      } catch {
+        auctionFeedback = 'Ação indisponível. Confira a conexão, o lote e o teto.';
+        auctionStatus.textContent = auctionFeedback;
+      }
+    }
+
+    document.getElementById('auctionSearchForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      void auctionAction('auction-list', { search: document.getElementById('auctionSearch').value });
+    });
+    document.getElementById('auctionMine').addEventListener('click', () => void auctionAction('auction-list', { mine: true }));
+    auctionLot.addEventListener('change', updateAuctionSelection);
+    document.getElementById('auctionBidForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (auctionArm.disabled) return;
+      const lot = auctionLots.find((entry) => String(entry.id) === auctionLot.value);
+      const cap = Number(document.getElementById('auctionCap').value);
+      if (!lot || !Number.isSafeInteger(cap) || cap <= 0) return;
+      if (window.confirm(`Autorizar lances automáticos em ${lot.name} (#${lot.id}) até ${cap} Gemas por lance total?`)) {
+        void auctionAction('auction-arm', { id: lot.id, cap });
+      }
+    });
+    auctionStop.addEventListener('click', () => void auctionAction('auction-stop'));
+
+    function renderAuction(auction) {
+      auctionLots = auction?.lots || [];
+      auctionPlan = auction?.plan;
+      auctionPending = Boolean(auction?.pending);
+      const listSignature = JSON.stringify(auctionLots.map((lot) => [lot.id, lot.name, lot.shiny]));
+      if (listSignature !== auctionListSignature) {
+        const selected = auctionLot.value;
+        auctionLot.replaceChildren(new Option(auctionLots.length ? 'Selecione um lote' : 'Nenhum lote retornado', ''),
+          ...auctionLots.map((lot) => new Option(`${lot.shiny ? 'Shiny ' : ''}${lot.name} · #${lot.id}`, lot.id)));
+        if (auctionLots.some((lot) => String(lot.id) === selected)) auctionLot.value = selected;
+        auctionListSignature = listSignature;
+      }
+      updateAuctionSelection();
+      auctionStop.disabled = !auctionPlan;
+      auctionStatus.textContent = auctionFeedback || (auctionPlan
+        ? `Lote #${auctionPlan.id} · teto ${auctionPlan.cap} Gemas · ${auction.note}`
+        : auction?.note || '');
+    }
+
     function handlePokeIdleLoginClick() {
       if (currentLoginInProgress === 'pokeidle') {
         postAction('cancel-login');
@@ -744,6 +831,7 @@
     }
 
     function render(data) {
+      renderAuction(data.auction);
       lastSnapshot = data;
       const pill = document.getElementById('statusPill');
       pill.textContent = STATUS_LABELS[data.status] || String(data.status || '').toUpperCase();

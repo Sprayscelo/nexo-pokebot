@@ -14,6 +14,7 @@ import {
     tokensMatch,
 } from './api-auth.mjs';
 import { fetchSpeciesCatalog, getSharedMarketBase, SPECIES_CACHE_VERSION } from './market-base.mjs';
+import { createAuctionMonitor } from './auction.mjs';
 import { adviseItems, advisePokemons, buildSpeciesIndex, estimatePokemonPrice, isLegendary, notaOf } from './economy-advisor.mjs';
 import { findPokedexEvolutions, planFinalEvolution } from './evolution-plan.mjs';
 import { DROP_DEFAULTS, decideDrop, frameForDecision, marketRulesOf, netOfListing, normalizeDropPatch } from './drop-router.mjs';
@@ -845,6 +846,9 @@ function normalizeConfigPatch(current, patch = {}) {
                     speciesName,
                     minLevel,
                     maxLevel,
+                    minNota: Math.max(0, Math.min(10, Number(r.minNota) || 0)),
+                    minPower: Math.max(0, Math.min(5, Math.floor(Number(r.minPower) || 0))),
+                    minIv: Math.max(0, Math.min(192, Math.floor(Number(r.minIv) || 0))),
                     onlyShiny: Boolean(r.onlyShiny),
                     currency,
                     maxPrice: Math.max(1, Math.round(maxPrice)),
@@ -3418,6 +3422,9 @@ export function createHeadlessController(options = {}) {
             }
         }
         if (hasPokemonRule) {
+            if (!advisorSpecies && activeRules.some((rule) => rule.kind === 'pokemon' && rule.minNota > 0)) {
+                void ensureSpeciesCatalog();
+            }
             const pokeQueries = buildSniperPokemonQueries({
                 rules: config.sniperRules || [],
                 nowMs: now,
@@ -3441,6 +3448,12 @@ export function createHeadlessController(options = {}) {
     };
 
     const getSyncedNowMs = () => nowFn() + serverClockOffsetMs;
+    const auction = createAuctionMonitor({
+        send: (frame) => sendFrame(frame),
+        account: () => status === 'connected' || status === 'bridge' ? merger.getState() : null,
+        now: getSyncedNowMs,
+        log: (kind, message) => pushLog(kind, message),
+    });
     const syncServerClock = (serverTs) => {
         const ts = Number(serverTs);
         if (Number.isFinite(ts) && ts > 1_000_000_000_000) {
@@ -3974,6 +3987,7 @@ export function createHeadlessController(options = {}) {
     };
 
     const closeSocketQuietly = (code = 1000, reason = 'client stop') => {
+        auction.stop();
         const current = ws;
         ws = null;
         clearSocketTimers();
@@ -3990,6 +4004,7 @@ export function createHeadlessController(options = {}) {
     };
 
     const closeBridgeQuietly = () => {
+        auction.stop();
         clearHuntGuideTimer();
         huntGuideStatus = null;
         huntGuideSwapAt = null;
@@ -4034,6 +4049,7 @@ export function createHeadlessController(options = {}) {
             topCatchState.rankingFetchedAt = 0;
             topCatchState.week = currentWeek;
             objectiveRotateFromSlug = null;
+            if (config.farmObjective === 'topcatch') objectiveTargetSlug = null;
             return true;
         }
         return false;
@@ -4306,12 +4322,16 @@ export function createHeadlessController(options = {}) {
             objectiveStaySinceAt = now;
         }
         const activeStaleSet = new Set(objectiveStaleUntilBySlug.keys());
+        if (objectiveRotateFromSlug && state.huntSlug && state.huntSlug !== objectiveRotateFromSlug && state.noCentro !== true) {
+            objectiveRotateFromSlug = null;
+        }
+        const routeFromSlug = objectiveRotateFromSlug || state.huntSlug || '';
         const decision = selectObjectiveHunt({
             mode,
             focus,
-            currentSlug: state.huntSlug || '',
+            currentSlug: routeFromSlug,
             activeTargetSlug: objectiveTargetSlug,
-            rotateAfterCatch: mode === 'topcatch' && Boolean(state.huntSlug && state.huntSlug === objectiveRotateFromSlug),
+            rotateAfterCatch: mode === 'topcatch' && Boolean(objectiveRotateFromSlug),
             staleSlugs: activeStaleSet,
             hunts: catalog.huntsList,
             trainerLevel: Number(state.level || 0),
@@ -4326,7 +4346,9 @@ export function createHeadlessController(options = {}) {
         const focusLabel = { xp: 'XP/h', ouro: 'Ouro/h', shiny: 'Shiny/h', otimizado: 'Otimizado', fast: 'Mais rápido' }[focus] || 'XP/h';
 
         if (decision.completed) {
+            if (objectiveTargetSlug && pendingHuntSlug === objectiveTargetSlug) cancelPendingHunt();
             objectiveTargetSlug = null;
+            objectiveRotateFromSlug = null;
             const statusText = mode === 'pokedex'
                 ? 'Pokédex concluída em todas as hunts liberadas!'
                 : (mode === 'bestiary'
@@ -4342,9 +4364,10 @@ export function createHeadlessController(options = {}) {
             return decision;
         }
 
+        if (objectiveTargetSlug && objectiveTargetSlug !== decision.targetSlug && pendingHuntSlug === objectiveTargetSlug) {
+            cancelPendingHunt();
+        }
         objectiveTargetSlug = decision.targetSlug;
-        if (objectiveRotateFromSlug && (state.huntSlug !== objectiveRotateFromSlug ||
-            decision.targetSlug === objectiveRotateFromSlug)) objectiveRotateFromSlug = null;
         const rateTxt = decision.usedHuntGuide ? formatObjectiveRate(decision.metricValue, focus) : '';
         decision.targetMetricLabel = rateTxt;
         if (decision.targetSlug === state.huntSlug) {
@@ -4426,7 +4449,8 @@ export function createHeadlessController(options = {}) {
         try {
             const best = await request;
             if ((activeStatus === 'bridge' && activeBridge !== bridge) || status !== activeStatus ||
-                config.huntGuideMode !== mode || config.farmObjective !== objMode) return;
+                config.huntGuideMode !== mode || config.farmObjective !== objMode ||
+                (config.farmObjectiveFocus || 'xp') !== objFocus) return;
             if (!best) {
                 if (mode !== 'off') {
                     huntGuideStatus = {
@@ -4706,6 +4730,7 @@ export function createHeadlessController(options = {}) {
                 addedCorpse = true;
             }
             const kind = e.k || e.t || e.tipo || e.acao;
+            auction.onEvent(kind, e);
             if (kind === 'mktSorteio' || kind === 'marketComprado' || kind === 'marketVendido') {
                 handleSniperMarketEvent(kind, e);
                 continue;
@@ -5394,6 +5419,7 @@ export function createHeadlessController(options = {}) {
         }
 
         if (m.t === 'market') {
+            if (auction.onMarket(m)) return;
             if (handleAdvisorMarket(m)) return;
             if (m.aba === 'itens') {
                 marketSummary = m.resumo || {};
@@ -5452,6 +5478,7 @@ export function createHeadlessController(options = {}) {
                         config,
                         tracker: sniperTracker,
                         syncedNowMs: getSyncedNowMs(),
+                        species: advisorSpecies,
                     });
                     for (const [rId, st] of Object.entries(evalRes.matchedRuleStats || {})) {
                         sniperPokemonStats[rId] = st;
@@ -5490,6 +5517,7 @@ export function createHeadlessController(options = {}) {
         }
 
         if (m.t === 'erro') {
+            auction.onEvent('erro', m);
             const errTxt = m.chave || m.msg || 'erro desconhecido';
             lastError = errTxt;
             pushLog('error', `Servidor: ${errTxt}`);
@@ -5874,6 +5902,7 @@ export function createHeadlessController(options = {}) {
             },
             onClose: (event) => {
                 if (ws !== socket) return;
+                auction.stop();
                 ws = null;
                 clearSocketTimers();
                 if (disposed || status === 'paused') return;
@@ -6413,6 +6442,7 @@ export function createHeadlessController(options = {}) {
         const prevGuideMetric = config.huntGuideMetric;
         const prevFarmObjective = config.farmObjective;
         const prevFarmObjectiveFocus = config.farmObjectiveFocus;
+        const prevEasyStage = config.topCatchPreferEasyStage;
         const prevEcoMode = config.economyMode;
         const prevPingOnly = config.economyPingOnly;
         const prevCaidosEnabled = config.caidosEnabled;
@@ -6457,8 +6487,7 @@ export function createHeadlessController(options = {}) {
         }
         const guideChanged = prevGuideMode !== config.huntGuideMode || prevGuideMetric !== config.huntGuideMetric;
         const objectiveChanged = prevFarmObjective !== config.farmObjective || prevFarmObjectiveFocus !== config.farmObjectiveFocus;
-        const prevEasyStage = config.topCatchPreferEasyStage;
-        const easyStageChanged = patch.topCatchPreferEasyStage !== undefined && Boolean(patch.topCatchPreferEasyStage) !== prevEasyStage;
+        const easyStageChanged = prevEasyStage !== config.topCatchPreferEasyStage;
         if (guideChanged || objectiveChanged || (easyStageChanged && config.farmObjective === 'topcatch')) {
             if (guideChanged) {
                 huntGuideStatus = null;
@@ -6476,6 +6505,7 @@ export function createHeadlessController(options = {}) {
                 }
             }
             if (objectiveChanged) {
+                if (objectiveTargetSlug && pendingHuntSlug === objectiveTargetSlug) cancelPendingHunt();
                 objectiveTargetSlug = null;
                 objectiveRotateFromSlug = null;
                 objectiveLastDecision = null;
@@ -6571,6 +6601,12 @@ export function createHeadlessController(options = {}) {
     };
 
     const triggerAction = (name, payload = {}) => {
+        if (name === 'auction-list') return auction.list(payload);
+        if (name === 'auction-arm') return auction.arm(payload);
+        if (name === 'auction-stop') {
+            auction.stop('Lances automáticos desligados para este lote.');
+            return true;
+        }
         const state = merger.getState();
         const isOnline = Boolean(
             (ws && ws.readyState === 1) ||
@@ -7886,6 +7922,7 @@ export function createHeadlessController(options = {}) {
 
         return {
             version: APP_VERSION,
+            auction: auction.snapshot(),
             status,
             mode: connectionMode,
             lastError,
