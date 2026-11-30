@@ -645,13 +645,108 @@
     const eventLog = [];
     let suppressToastsUntil = 0;
 
-    // ===== S3: central "Precisa de você" =====
+    // ===== S3: sino de notificações =====
+    // Duas abas: "Precisa de você" (pendências que ainda valem agora: erro, pausa, voto...) e
+    // "Notificações" (o que aconteceu: capturas, shiny, drops...). O número do sino é a soma das duas;
+    // cada aba mostra a sua parte e cada conta mostra o seu na aba da conta.
     const DISMISS_KEY = 'nexo.bellDismissed';
+    const BELL_OFF_KEY = 'nexo.bellOff';
+    const BELL_FEED_KEY = 'nexo.bellFeed';
+    const BELL_FEED_MAX = 150;
     let dismissed = LS.get(DISMISS_KEY, {});
     (function pruneDismissed() {
         const cut = Date.now() - 7 * 86_400_000;
         for (const [k, ts] of Object.entries(dismissed)) if (ts < cut) delete dismissed[k];
     })();
+    // Pendências (aba "Precisa de você"): o prefixo da chave diz o tipo
+    const BELL_NEED_KINDS = [
+        ['mw', 'Avisos de modo e configuração'],
+        ['err', 'Conta com erro'],
+        ['pause', 'Conta pausada'],
+        ['chest', 'Caixinha +50 liberada'],
+        ['vote', 'Voto diário liberado'],
+        ['miss', 'Shiny que escapou'],
+        ['upd', 'Atualização disponível'],
+    ];
+    let bellNeedOff = LS.get(BELL_OFF_KEY, []);
+    if (!Array.isArray(bellNeedOff)) bellNeedOff = [];
+    // Eventos (aba "Notificações"): mesmas chaves da tela de Sons (soundCfg.events[ev].bell)
+    const BELL_EVENTS = {
+        shinyMiss: { label: 'Shiny escapou', sev: 'shiny', icon: 'sparkles' },
+        shinyCaught: { label: 'Shiny capturado', sev: 'shiny', icon: 'sparkles' },
+        capture: { label: 'Capturas', sev: 'info', icon: 'pokeball' },
+        rareDrop: { label: 'Drop', sev: 'reward', icon: 'gift' },
+        error: { label: 'Erro na conta', sev: 'danger', icon: 'x' },
+        chest: { label: 'Caixinha +50', sev: 'reward', icon: 'gift' },
+        vote: { label: 'Voto diário', sev: 'reward', icon: 'thumbs' },
+        routine: { label: 'Rotina do bot', sev: 'info', icon: 'info' },
+        accWarn: { label: 'Aviso da conta', sev: 'warn', icon: 'alert' },
+        liveInfo: { label: 'Lives', sev: 'info', icon: 'tv' },
+        eventClosing: { label: 'Raid ou Showdown fechando', sev: 'warn', icon: 'alert' },
+        depotCapDanger: { label: 'Capacidade crítica', sev: 'danger', icon: 'alert' },
+        pityShiny: { label: 'Pity Shiny garantido', sev: 'shiny', icon: 'sparkles' },
+        gymLost: { label: 'Ginásio perdido', sev: 'warn', icon: 'alert' },
+    };
+    // Estes chegam do processo principal (mesma fonte do som); os demais nascem dos avisos do Hub.
+    const BELL_FROM_MAIN = new Set(['shinyMiss', 'shinyCaught', 'capture', 'rareDrop', 'error', 'chest', 'vote', 'eventClosing', 'depotCapDanger', 'pityShiny', 'gymLost']);
+    const BELL_DEFAULT_OFF = new Set(['routine', 'liveInfo']);
+    let bellChan = {}; // evento -> true/false, vindo da configuração de sons
+    const bellOn = (ev) => (typeof bellChan[ev] === 'boolean' ? bellChan[ev] : !BELL_DEFAULT_OFF.has(ev));
+
+    let bellFeed = LS.get(BELL_FEED_KEY, []); // mais novo primeiro
+    if (!Array.isArray(bellFeed)) bellFeed = [];
+    bellFeed = bellFeed.filter((r) => r && BELL_EVENTS[r.event]).slice(0, BELL_FEED_MAX);
+    let bellSeq = bellFeed.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
+    let bellTab = 'need';
+    let bellAccFilter = 0; // 0 = todas as contas
+    let bellCfgOpen = false;
+    let saveFeedTimer = null;
+    function saveBellFeed() {
+        if (saveFeedTimer) return;
+        saveFeedTimer = setTimeout(() => {
+            saveFeedTimer = null;
+            LS.set(BELL_FEED_KEY, bellFeed.slice(0, 60));
+        }, 1000);
+    }
+    const bellFeedText = (r) => (r.event === 'capture' ? `+${r.count} captura${r.count > 1 ? 's' : ''}` : String(r.text || ''));
+    function pushBell({ event, account, text = '', count = 1, ts = Date.now() }) {
+        if (POPOUT || !BELL_EVENTS[event] || !bellOn(event)) return;
+        const acc = ACCOUNTS.includes(Number(account)) ? Number(account) : 0;
+        const n = Math.max(1, Math.floor(Number(count)) || 1);
+        if (event === 'capture') {
+            // capturas viram uma linha por conta: "+N capturas", sem encher a lista
+            const i = bellFeed.findIndex((r) => r.event === 'capture' && r.acc === acc);
+            if (i >= 0) {
+                const row = bellFeed.splice(i, 1)[0];
+                row.count = row.read ? n : row.count + n;
+                row.read = false;
+                row.ts = ts;
+                bellFeed.unshift(row);
+                saveBellFeed();
+                return;
+            }
+        }
+        bellFeed.unshift({ id: ++bellSeq, ts, acc, event, text: String(text).slice(0, 300), count: n, read: false });
+        if (bellFeed.length > BELL_FEED_MAX) bellFeed.length = BELL_FEED_MAX;
+        saveBellFeed();
+    }
+    function bellFromMain(d = {}) {
+        pushBell(d);
+        renderBell();
+    }
+    function bellFromToast(d = {}) {
+        if (BELL_FROM_MAIN.has(d.event)) return; // o som e o aviso já vêm do processo principal
+        pushBell(d);
+        renderBell();
+    }
+    const unreadOf = (acc) => bellFeed.filter((r) => !r.read && (!acc || r.acc === acc)).length;
+    function markBellRead(acc = 0) {
+        let changed = false;
+        for (const r of bellFeed) if (!r.read && (!acc || r.acc === acc)) { r.read = true; changed = true; }
+        if (changed) saveBellFeed();
+        return changed;
+    }
+
     function collectAlerts() {
         const items = [];
         const now = Date.now();
@@ -694,6 +789,7 @@
                 items.push({
                     key: `vote:${acc}:${new Date().toDateString()}`, sev: 'reward', icon: 'thumbs', acc,
                     title: 'Voto diário liberado', text: `${who} pode votar pelo jogo, no menu Vote & Ganhe.`,
+                    actions: [['Ver conta', () => goAccount(acc, 'overview')]],
                 });
             }
             for (const m of s.missedShinies || []) {
@@ -712,7 +808,7 @@
                 actions: [['Ver atualização', () => $('btnUpdateToggle')?.click()]],
             });
         }
-        return items.filter((it) => !dismissed[it.key]);
+        return items.filter((it) => !dismissed[it.key] && !bellNeedOff.includes(String(it.key).split(':')[0]));
     }
     function goAccount(acc, tab) {
         selectAccount(acc);
@@ -722,39 +818,128 @@
     }
     let bellItems = [];
     let lastBellSig = '';
-    function renderBell() {
-        bellItems = collectAlerts();
-        const count = bellItems.length;
-        const badge = $('bellCount');
-        const btn = $('btnBell');
-        if (!badge || !btn) return;
-        badge.textContent = count > 9 ? '9+' : String(count);
-        badge.classList.toggle('hidden', count === 0);
-        btn.classList.toggle('has-alerts', count > 0);
-        btn.classList.toggle('danger', bellItems.some((i) => i.sev === 'danger'));
-        btn.setAttribute('aria-label', count ? `Precisa de você: ${count} aviso${count > 1 ? 's' : ''}` : 'Precisa de você: nada pendente');
-        const ni = window.nexoIcons;
-        const sig = bellItems.map((i) => `${i.key}|${i.text}|${i.acc ? ni?.accountAccent?.(i.acc) || 'azul' : ''}`).join('§');
-        if (sig === lastBellSig) return;
-        lastBellSig = sig;
-        const list = $('bellList');
-        list.innerHTML = count
-            ? bellItems.map((it, idx) => {
-                const hasAcc = ACCOUNTS.includes(Number(it.acc));
-                const accColor = hasAcc ? (ni?.accountAccent?.(it.acc) || 'azul') : '';
-                const accTag = hasAcc
-                    ? `<span class="acc-pill" data-acc="${it.acc}" data-acc-color="${esc(accColor)}"><i class="acc-pill-dot"></i>Conta ${it.acc} · ${escapeHtml(nickOf(it.acc))}</span>`
-                    : '';
-                const bodyTxt = hasAcc ? String(it.text || '').replace(/^Conta \d+ · [^.:]+(?:\.\s*|\s+)/, '') : String(it.text || '');
-                return `<li class="bell-item ${it.sev}"${hasAcc ? ` data-acc="${it.acc}" data-acc-color="${esc(accColor)}"` : ''}>
+    const bellAccPill = (acc) => {
+        const color = window.nexoIcons?.accountAccent?.(acc) || 'azul';
+        return `<span class="acc-pill" data-acc="${acc}" data-acc-color="${esc(color)}"><i class="acc-pill-dot"></i>Conta ${acc} · ${escapeHtml(nickOf(acc))}</span>`;
+    };
+    function needHtml() {
+        if (!bellItems.length) {
+            const off = bellNeedOff.length ? ' Alguns tipos estão desligados na engrenagem.' : '';
+            return `<li class="bell-empty">${IC('check')}<span>Tudo certo. Nada pede atenção agora.${off}</span></li>`;
+        }
+        return bellItems.map((it, idx) => {
+            const hasAcc = ACCOUNTS.includes(Number(it.acc));
+            const accColor = hasAcc ? (window.nexoIcons?.accountAccent?.(it.acc) || 'azul') : '';
+            const bodyTxt = hasAcc ? String(it.text || '').replace(/^Conta \d+ · [^.:]+(?:\.\s*|\s+)/, '') : String(it.text || '');
+            const acts = (it.actions || []).map(([label], ai) => `<button type="button" class="btn sm" data-bell="${idx}" data-bell-act="${ai}">${escapeHtml(label)}</button>`).join('');
+            return `<li class="bell-item ${it.sev}"${hasAcc ? ` data-acc="${it.acc}" data-acc-color="${esc(accColor)}"` : ''}>
                 <span class="bell-ico">${IC(it.icon)}</span>
-                <div class="bell-body">${accTag}<b>${escapeHtml(it.title)}</b><span>${escapeHtml(bodyTxt)}</span>
-                  <div class="bell-acts">${it.actions.map(([label], ai) => `<button type="button" class="btn sm" data-bell="${idx}" data-bell-act="${ai}">${escapeHtml(label)}</button>`).join('')}</div>
+                <div class="bell-body">${hasAcc ? bellAccPill(it.acc) : ''}<b>${escapeHtml(it.title)}</b><span>${escapeHtml(bodyTxt)}</span>
+                  ${acts ? `<div class="bell-acts">${acts}</div>` : ''}
                 </div>
                 <button type="button" class="bell-x" data-bell-dismiss="${idx}" title="Dispensar" aria-label="Dispensar aviso">${IC('x')}</button>
               </li>`;
-            }).join('')
-            : `<li class="bell-empty">${IC('check')}<span>Tudo certo. Nada pede atenção agora.</span></li>`;
+        }).join('');
+    }
+    function feedRows() {
+        return bellFeed.filter((r) => !bellAccFilter || r.acc === bellAccFilter);
+    }
+    function feedHtml() {
+        const rows = feedRows();
+        if (!rows.length) {
+            return `<li class="bell-empty muted">${IC('bell')}<span>${bellFeed.length ? 'Nada dessa conta ainda.' : 'Nada novo. Capturas, shiny, drops e avisos aparecem aqui, conforme o que você deixar ligado na engrenagem.'}</span></li>`;
+        }
+        return rows.map((r) => {
+            const meta = BELL_EVENTS[r.event];
+            const hasAcc = ACCOUNTS.includes(Number(r.acc));
+            const accColor = hasAcc ? (window.nexoIcons?.accountAccent?.(r.acc) || 'azul') : '';
+            const body = bellFeedText(r);
+            const times = r.event !== 'capture' && r.count > 1 ? `<i class="bell-times">×${r.count}</i>` : '';
+            return `<li class="bell-item feed ${meta.sev}${r.read ? '' : ' unread'}" data-bell-row="${r.id}"${hasAcc ? ` data-acc="${r.acc}" data-acc-color="${esc(accColor)}"` : ''}>
+                <span class="bell-ico">${IC(meta.icon)}</span>
+                <div class="bell-body">${hasAcc ? bellAccPill(r.acc) : ''}<b>${escapeHtml(meta.label)}${times}<time>${escapeHtml(relTime(r.ts))}</time></b>${body ? `<span>${escapeHtml(body)}</span>` : ''}</div>
+                <button type="button" class="bell-x" data-bell-rm="${r.id}" title="Remover da lista" aria-label="Remover notificação">${IC('x')}</button>
+              </li>`;
+        }).join('');
+    }
+    function accChipsHtml() {
+        const chips = [[0, 'Todas', unreadOf(0)], ...ACCOUNTS.map((a) => [a, `Conta ${a}`, unreadOf(a)])];
+        return chips.map(([a, label, n]) => `<button type="button" class="bell-chip${bellAccFilter === a ? ' active' : ''}" data-bell-acc="${a}" aria-pressed="${bellAccFilter === a}">${label}${n ? `<b>${n > 99 ? '99+' : n}</b>` : ''}</button>`).join('');
+    }
+    function cfgHtml() {
+        const need = BELL_NEED_KINDS.map(([k, label]) => `<label class="ch-chk"><input type="checkbox" data-bell-need="${k}"${bellNeedOff.includes(k) ? '' : ' checked'} /> ${escapeHtml(label)}</label>`).join('');
+        const feed = Object.entries(BELL_EVENTS).map(([ev, m]) => `<label class="ch-chk"><input type="checkbox" data-bell-ev="${ev}"${bellOn(ev) ? ' checked' : ''} /> ${escapeHtml(m.label)}</label>`).join('');
+        return `<div class="bell-cfg-sec"><b>Precisa de você</b><span class="hint-text">Pendências que ficam no sino enquanto valem.</span><div class="bell-cfg-grid">${need}</div></div>
+          <div class="bell-cfg-sec"><b>Notificações</b><span class="hint-text">O que entra na lista. É o mesmo "Sino" da tela de Sons, junto de Som, Hub e Windows.</span><div class="bell-cfg-grid">${feed}</div></div>`;
+    }
+    function renderAccBadges() {
+        for (const acc of ACCOUNTS) {
+            const tab = document.querySelector(`.acc-tab[data-acc="${acc}"]`);
+            if (!tab) continue;
+            let badge = tab.querySelector('.acc-notif');
+            const n = unreadOf(acc);
+            if (!badge) {
+                if (!n) continue;
+                badge = document.createElement('span');
+                badge.className = 'acc-notif';
+                tab.append(badge);
+            }
+            const txt = n > 99 ? '99+' : String(n);
+            if (badge.textContent !== txt) badge.textContent = txt;
+            badge.classList.toggle('hidden', n === 0);
+            badge.title = n ? `${n} notificaç${n > 1 ? 'ões novas' : 'ão nova'} (sino)` : '';
+        }
+    }
+    function renderBell() {
+        bellItems = collectAlerts();
+        const need = bellItems.length;
+        const unread = unreadOf(0);
+        const total = need + unread;
+        const badge = $('bellCount');
+        const btn = $('btnBell');
+        const list = $('bellList');
+        if (!badge || !btn || !list) return;
+        badge.textContent = total > 9 ? '9+' : String(total);
+        badge.classList.toggle('hidden', total === 0);
+        btn.classList.toggle('has-alerts', total > 0);
+        btn.classList.toggle('danger', bellItems.some((i) => i.sev === 'danger'));
+        const parts = [need ? `${need} pendência${need > 1 ? 's' : ''}` : '', unread ? `${unread} notificaç${unread > 1 ? 'ões novas' : 'ão nova'}` : ''].filter(Boolean);
+        const summary = parts.length ? parts.join(' e ') : 'nada pendente';
+        btn.setAttribute('aria-label', `Notificações: ${summary}`);
+        btn.title = `Notificações (tecla B): ${summary}`;
+        renderAccBadges();
+
+        const open = !$('bellPopover')?.classList.contains('hidden');
+        if (!open) return; // fechado: só o número; a lista monta ao abrir
+        $('bellTabNeedN').textContent = String(need);
+        $('bellTabFeedN').textContent = String(unread);
+        for (const t of document.querySelectorAll('[data-bell-tab]')) t.setAttribute('aria-selected', String(t.dataset.bellTab === bellTab && !bellCfgOpen));
+        const feedTab = bellTab === 'feed';
+        $('btnBellClear').textContent = feedTab ? 'Marcar lidas' : 'Dispensar tudo';
+        $('btnBellClear').classList.toggle('hidden', bellCfgOpen);
+        $('btnBellWipe').classList.toggle('hidden', !feedTab || bellCfgOpen || !bellFeed.length);
+        $('btnBellCfg').setAttribute('aria-expanded', String(bellCfgOpen));
+        $('bellCfg').classList.toggle('hidden', !bellCfgOpen);
+        list.classList.toggle('hidden', bellCfgOpen);
+        const chips = $('bellAccs');
+        chips.classList.toggle('hidden', !feedTab || bellCfgOpen);
+        if (bellCfgOpen) {
+            const cfgMarkup = cfgHtml();
+            const cfg = $('bellCfg');
+            if (cfg.dataset.sig !== cfgMarkup) { cfg.dataset.sig = cfgMarkup; cfg.innerHTML = cfgMarkup; }
+            return;
+        }
+        if (feedTab) {
+            const chipHtml = accChipsHtml();
+            if (chips.dataset.sig !== chipHtml) { chips.dataset.sig = chipHtml; chips.innerHTML = chipHtml; }
+        }
+        const html = feedTab ? feedHtml() : needHtml();
+        const sig = `${bellTab}|${html}`;
+        if (sig === lastBellSig) return;
+        const top = list.scrollTop;
+        list.innerHTML = html;
+        list.scrollTop = top;
+        lastBellSig = sig; // só depois de montar: se der erro, a próxima chamada tenta de novo
     }
     function dismissBell(keys) {
         const now = Date.now();
@@ -762,6 +947,28 @@
         LS.set(DISMISS_KEY, dismissed);
         lastBellSig = '';
         renderBell();
+    }
+    function pickBellTab() {
+        return bellItems.length > 0 || unreadOf(0) === 0 ? 'need' : 'feed';
+    }
+    function onBellClosed() {
+        if (bellTab === 'feed' && markBellRead(bellAccFilter)) { lastBellSig = ''; renderBell(); }
+    }
+    function setBellChannel(event, value) {
+        bellChan[event] = value;
+        window.pokeHub?.setSoundConfig?.({ event, channel: 'bell', value })?.catch?.(() => {});
+    }
+    function initBellConfig() {
+        const apply = (cfg) => {
+            const next = {};
+            for (const [ev, e] of Object.entries(cfg?.events || {})) if (typeof e?.bell === 'boolean') next[ev] = e.bell;
+            bellChan = next;
+            lastBellSig = '';
+            renderBell();
+        };
+        window.pokeHub?.getSoundConfig?.()?.then(apply)?.catch?.(() => {});
+        window.pokeHub?.onSoundConfigChanged?.(({ cfg } = {}) => { if (cfg) apply(cfg); });
+        window.pokeHub?.onBellEvent?.(bellFromMain);
     }
 
     // ===== S17: registro legível (componente usado na aba e na coluna fixa) =====
@@ -1589,13 +1796,21 @@
         const btn = $(btnId);
         const pop = $(popId);
         if (!btn || !pop) return;
+        const wasOpen = !pop.classList.contains('hidden');
         pop.classList.toggle('hidden', !open);
         btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (name === 'bell' && wasOpen && !open) onBellClosed();
         if (open) {
             for (const other of Object.keys(POPOVERS)) if (other !== name) setPopover(other, false);
             $('updatePopover')?.classList.add('hidden');
             $('pixPopover')?.classList.add('hidden');
-            if (name === 'bell') { lastBellSig = ''; renderBell(); }
+            if (name === 'bell' && !wasOpen) {
+                bellItems = collectAlerts();
+                bellTab = pickBellTab();
+                bellCfgOpen = false;
+                lastBellSig = '';
+                renderBell();
+            }
             if (name === 'more') { syncMenuState(); renderLayoutSelect(); }
         }
     }
@@ -2494,6 +2709,7 @@
         onConfigDirty,
         routeToast,
         recordEvent,
+        bellFromToast,
         renderMainLog,
         isPopout: () => Boolean(POPOUT),
     };
@@ -2523,7 +2739,57 @@
         setupAutomationSettings();
         $('btnUpdateToggle')?.addEventListener('click', () => { setPopover('bell', false); setPopover('more', false); });
         $('btnPixToggle')?.addEventListener('click', () => { setPopover('bell', false); setPopover('more', false); });
+        initBellConfig();
+        $('bellPopover')?.addEventListener('click', (ev) => {
+            const tabBtn = ev.target.closest('[data-bell-tab]');
+            if (tabBtn) {
+                if (bellTab === 'feed' && tabBtn.dataset.bellTab !== 'feed') markBellRead(bellAccFilter);
+                bellTab = tabBtn.dataset.bellTab;
+                bellCfgOpen = false;
+                lastBellSig = '';
+                renderBell();
+                return;
+            }
+            const chip = ev.target.closest('[data-bell-acc]');
+            if (chip) {
+                markBellRead(bellAccFilter);
+                bellAccFilter = Number(chip.dataset.bellAcc) || 0;
+                lastBellSig = '';
+                renderBell();
+            }
+        });
+        $('btnBellCfg')?.addEventListener('click', () => { bellCfgOpen = !bellCfgOpen; lastBellSig = ''; renderBell(); });
+        $('bellCfg')?.addEventListener('change', (ev) => {
+            const need = ev.target.closest('[data-bell-need]');
+            if (need) {
+                const k = need.dataset.bellNeed;
+                bellNeedOff = need.checked ? bellNeedOff.filter((x) => x !== k) : [...new Set([...bellNeedOff, k])];
+                LS.set(BELL_OFF_KEY, bellNeedOff);
+                renderBell();
+                return;
+            }
+            const evBox = ev.target.closest('[data-bell-ev]');
+            if (evBox) { setBellChannel(evBox.dataset.bellEv, evBox.checked); renderBell(); }
+        });
+        $('btnBellWipe')?.addEventListener('click', () => { bellFeed = []; saveBellFeed(); lastBellSig = ''; renderBell(); });
         $('bellList')?.addEventListener('click', (ev) => {
+            const rm = ev.target.closest('[data-bell-rm]');
+            if (rm) {
+                bellFeed = bellFeed.filter((r) => r.id !== Number(rm.dataset.bellRm));
+                saveBellFeed(); lastBellSig = ''; renderBell();
+                return;
+            }
+            const row = ev.target.closest('[data-bell-row]');
+            if (row) {
+                const r = bellFeed.find((x) => x.id === Number(row.dataset.bellRow));
+                if (r) {
+                    r.read = true;
+                    saveBellFeed();
+                    if (ACCOUNTS.includes(r.acc)) goAccount(r.acc, 'activity');
+                    else { lastBellSig = ''; renderBell(); }
+                }
+                return;
+            }
             const act = ev.target.closest('[data-bell-act]');
             if (act) {
                 const item = bellItems[Number(act.dataset.bell)];
@@ -2535,7 +2801,9 @@
             const x = ev.target.closest('[data-bell-dismiss]');
             if (x) dismissBell([bellItems[Number(x.dataset.bellDismiss)]?.key].filter(Boolean));
         });
-        $('btnBellClear')?.addEventListener('click', () => dismissBell(bellItems.map((i) => i.key)));
+        $('btnBellClear')?.addEventListener('click', () => {
+            if (bellTab === 'feed') { markBellRead(bellAccFilter); lastBellSig = ''; renderBell(); } else dismissBell(bellItems.map((i) => i.key));
+        });
 
         document.querySelectorAll('[data-theme-pick]').forEach((b) => b.addEventListener('click', () => { window.nexoIcons?.setTheme(b.dataset.themePick); syncMenuState(); }));
         document.querySelectorAll('[data-bg-pick]').forEach((b) => b.addEventListener('click', () => { window.nexoIcons?.setBackdrop?.(b.dataset.bgPick); syncMenuState(); }));

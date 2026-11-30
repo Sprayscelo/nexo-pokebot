@@ -28,7 +28,7 @@ export default [
         },
     },
     {
-        files: ['src/electron/renderer.js', 'src/electron/icons.js', 'src/electron/minihud.js'],
+        files: ['src/electron/renderer.js', 'src/electron/icons.js', 'src/electron/minihud.js', 'src/electron/search-picker.js'],
         languageOptions: { ecmaVersion: 2022, sourceType: 'script', globals: { ...globals.browser } },
         rules: {
             'no-undef': 'error',

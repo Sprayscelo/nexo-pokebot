@@ -42,6 +42,11 @@ contextBridge.exposeInMainWorld('pokeHub', {
         ipcRenderer.on('hub:play-sound', fn);
         return () => ipcRenderer.removeListener('hub:play-sound', fn);
     },
+    onBellEvent: (cb) => {
+        const fn = (_ev, data) => cb(data);
+        ipcRenderer.on('hub:bell-event', fn);
+        return () => ipcRenderer.removeListener('hub:bell-event', fn);
+    },
     onSoundConfigChanged: (cb) => {
         const fn = (_ev, data) => cb(data);
         ipcRenderer.on('hub:sound-cfg-changed', fn);

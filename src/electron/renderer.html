@@ -59,10 +59,23 @@
       <div class="top-actions">
         <button type="button" class="btn sm eco-btn" id="btnAllHeadless" title="Fecha todos os jogos embutidos e mantém as contas farmando em Headless (~90% menos RAM/CPU)" data-icon="leaf">Modo Eco</button>
         <div class="bell-wrap" id="bellWrap">
-          <button type="button" class="top-icon" id="btnBell" aria-expanded="false" aria-controls="bellPopover" aria-label="Precisa de você" title="Precisa de você (tecla B)" data-icon="bell"><span class="bell-count hidden" id="bellCount">0</span></button>
-          <div class="top-popover bell-popover hidden" id="bellPopover" role="dialog" aria-label="Precisa de você">
-            <div class="pop-head"><span class="pop-title">Precisa de você</span><button type="button" class="link-btn" id="btnBellClear">Dispensar tudo</button></div>
+          <button type="button" class="top-icon" id="btnBell" aria-expanded="false" aria-controls="bellPopover" aria-label="Notificações" title="Notificações (tecla B)" data-icon="bell"><span class="bell-count hidden" id="bellCount">0</span></button>
+          <div class="top-popover bell-popover hidden" id="bellPopover" role="dialog" aria-label="Notificações">
+            <div class="pop-head">
+              <span class="pop-title">Notificações</span>
+              <span class="bell-head-acts">
+                <button type="button" class="link-btn" id="btnBellClear">Dispensar tudo</button>
+                <button type="button" class="link-btn hidden" id="btnBellWipe" title="Apaga a lista de notificações">Limpar</button>
+                <button type="button" class="icon-btn" id="btnBellCfg" aria-expanded="false" aria-label="Escolher o que aparece no sino" title="Escolher o que aparece no sino" data-icon="sliders"></button>
+              </span>
+            </div>
+            <div class="bell-tabs" role="tablist" aria-label="Tipo de aviso">
+              <button type="button" role="tab" class="bell-tab" id="bellTabNeed" data-bell-tab="need" aria-selected="true">Precisa de você<b id="bellTabNeedN">0</b></button>
+              <button type="button" role="tab" class="bell-tab" id="bellTabFeed" data-bell-tab="feed" aria-selected="false">Notificações<b id="bellTabFeedN">0</b></button>
+            </div>
+            <div class="bell-accs hidden" id="bellAccs" role="group" aria-label="Filtrar por conta"></div>
             <ul class="bell-list" id="bellList"></ul>
+            <div class="bell-cfg hidden" id="bellCfg"></div>
           </div>
         </div>
         <div class="update-wrap" id="updateWrap">
@@ -536,7 +549,8 @@
             <div class="card" data-card="hunt">
               <h3>Hunt e objetivo</h3>
               <div class="hunt-row">
-                <select id="huntSelect" aria-label="Hunt"></select>
+                <input type="text" id="huntSelect" list="huntOptions" autocomplete="off" spellcheck="false" placeholder="Buscar hunt" aria-label="Buscar hunt por nome" />
+                <datalist id="huntOptions"></datalist>
                 <button type="button" class="btn" id="btnChangeHunt">Trocar hunt</button>
                 <button type="button" class="btn center-btn" id="btnGoCenter" title="Ir para o Centro Médico (disponível ao sair de combate, mesma contagem da troca de hunt)">Centro Médico</button>
               </div>
@@ -869,7 +883,7 @@
                 <div class="util-acc-body">
                   <div class="refine-summary" id="refinePreview">Conecte a conta para calcular o próximo refino ótimo.</div>
                   <div class="form-grid" style="margin-top:6px;">
-                    <div class="field"><label for="refinePokeSel">Pokémon</label><select id="refinePokeSel"></select></div>
+                    <div class="field"><label for="refinePokeSel">Pokémon</label><input type="text" id="refinePokeSel" list="refinePokeOptions" autocomplete="off" spellcheck="false" placeholder="Buscar Pokémon" /><datalist id="refinePokeOptions"></datalist></div>
                     <div class="field"><label for="refineStatSel">Stat</label>
                       <select id="refineStatSel">
                         <option value="hp">HP</option>
@@ -989,7 +1003,8 @@
                 <div class="field"><label for="cTrainerStep">Degrau (níveis por rodada)</label><input type="number" id="cTrainerStep" min="5" max="1000" step="5" value="50" /></div>
               </div>
               <div class="trainer-add-row">
-                <select id="trainerPokeSelect" aria-label="Escolher Pokémon para treinar"></select>
+                <input type="text" id="trainerPokeSelect" list="trainerPokeOptions" autocomplete="off" spellcheck="false" placeholder="Buscar Pokémon" aria-label="Buscar Pokémon para treinar" />
+                <datalist id="trainerPokeOptions"></datalist>
                 <input type="number" id="trainerTargetLvl" min="2" max="10000" step="10" value="200" title="Nível alvo" aria-label="Nível alvo" />
                 <button type="button" class="btn sm primary" id="btnTrainerAdd">Adicionar</button>
               </div>
@@ -1034,9 +1049,9 @@
                   <option value="item">Item</option>
                   <option value="pokemon">Pokémon</option>
                 </select>
-                <input type="text" id="sniperItemInput" list="sniperItemsList" placeholder="Item (ex: Fire Stone ou Ovo Shiny)" spellcheck="false" aria-label="Nome do item no mercado" />
+                <input type="text" id="sniperItemInput" list="sniperItemsList" autocomplete="off" placeholder="Buscar item por nome ou #ID" spellcheck="false" aria-label="Nome do item no mercado" />
                 <datalist id="sniperItemsList"></datalist>
-                <input type="text" id="sniperPokeInput" class="hidden" list="sniperSpeciesList" placeholder="Pokémon (vazio = qualquer)" spellcheck="false" aria-label="Espécie do Pokémon (opcional)" />
+                <input type="text" id="sniperPokeInput" class="hidden" list="sniperSpeciesList" autocomplete="off" placeholder="Buscar Pokémon (vazio = qualquer)" spellcheck="false" aria-label="Espécie do Pokémon (opcional)" />
                 <datalist id="sniperSpeciesList"></datalist>
                 <input type="number" id="sniperMinNota" class="hidden sniper-lvl-input" min="0" max="10" step="0.1" placeholder="Nota mín." aria-label="Nota mínima, por exemplo 3,5" />
                 <input type="number" id="sniperMinPower" class="hidden sniper-lvl-input" min="1" max="5" step="1" placeholder="P mín." aria-label="Potência mínima" />
@@ -1681,6 +1696,7 @@
     <div id="automationSettingsBody" class="automation-settings-body"></div>
   </dialog>
   <script src="game-viewport.js"></script>
+  <script src="search-picker.js"></script>
   <script src="renderer.js"></script>
   <script src="hub-ui.js"></script>
 </body>

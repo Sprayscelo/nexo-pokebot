@@ -1461,24 +1461,25 @@ const SOUND_EVENTS = [
     'shinyMiss', 'shinyCaught', 'capture', 'rareDrop', 'error', 'chest', 'vote',
     'routine', 'accWarn', 'liveInfo', 'eventClosing', 'depotCapDanger', 'pityShiny', 'gymLost',
 ];
-// canais padrão por evento: som, aviso no Hub (toast) e aviso do Windows
+// canais padrão por evento: som, aviso no Hub (toast), aviso do Windows e lista do sino (bell)
 // (volume opcional: capture nasce baixinho, por ser um som que repete a toda captura)
 const ALERT_DEFAULTS = {
-    shinyMiss: { enabled: true, toast: true, os: true },
-    shinyCaught: { enabled: true, toast: true, os: true },
-    capture: { enabled: true, toast: false, os: false, volume: 0.35 },
-    rareDrop: { enabled: false, toast: true, os: false },
-    error: { enabled: false, toast: true, os: true },
-    chest: { enabled: false, toast: true, os: false },
-    vote: { enabled: false, toast: true, os: false },
+    shinyMiss: { enabled: true, toast: true, os: true, bell: true },
+    shinyCaught: { enabled: true, toast: true, os: true, bell: true },
+    // capture entra no sino agrupada por conta ("+N capturas"), então não polui
+    capture: { enabled: true, toast: false, os: false, bell: true, volume: 0.35 },
+    rareDrop: { enabled: false, toast: true, os: false, bell: true },
+    error: { enabled: false, toast: true, os: true, bell: true },
+    chest: { enabled: false, toast: true, os: false, bell: true },
+    vote: { enabled: false, toast: true, os: false, bell: true },
     // só avisos (enabled fica true para o aviso do Windows seguir sem som, como antes)
-    routine: { enabled: true, toast: false, os: false },
-    accWarn: { enabled: true, toast: true, os: false },
-    liveInfo: { enabled: true, toast: true, os: false },
-    eventClosing: { enabled: true, toast: false, os: true },
-    depotCapDanger: { enabled: true, toast: false, os: true },
-    pityShiny: { enabled: true, toast: false, os: true },
-    gymLost: { enabled: true, toast: false, os: true },
+    routine: { enabled: true, toast: false, os: false, bell: false },
+    accWarn: { enabled: true, toast: true, os: false, bell: true },
+    liveInfo: { enabled: true, toast: true, os: false, bell: false },
+    eventClosing: { enabled: true, toast: false, os: true, bell: true },
+    depotCapDanger: { enabled: true, toast: false, os: true, bell: true },
+    pityShiny: { enabled: true, toast: false, os: true, bell: true },
+    gymLost: { enabled: true, toast: false, os: true, bell: true },
 };
 // Sons padrao por alerta (baixados e cacheados localmente em .pokebot-sounds na primeira execucao).
 const DEFAULT_SOUND_PRESETS = {
@@ -1553,6 +1554,7 @@ function publicSoundCfg() {
             enabled: e.enabled !== false,
             toast: e.toast !== false,
             os: e.os !== false,
+            bell: e.bell !== false,
             volume: e.volume != null && Number.isFinite(Number(e.volume))
                 ? Math.min(1, Math.max(0, Number(e.volume)))
                 : 1,
@@ -1747,7 +1749,15 @@ function notifyWindows(event, acc, title, body) {
     } catch { /* aviso opcional */ }
 }
 
+// Lista do sino no Hub: vai sempre (o Hub filtra pelo canal "bell" de cada evento),
+// mesmo com o som desligado ou o aviso do Windows suprimido.
+function emitBell(event, acc, text, info = {}) {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('hub:bell-event', { event, account: acc, text: String(text || ''), count: Number(info.count) || 1, ts: Date.now() });
+}
+
 function fireAlert(event, acc, title, body, info = {}) {
+    emitBell(event, acc, body, info);
     emitSound(event, { account: acc, ...info });
     notifyWindows(event, acc, title, body);
 }
@@ -1757,6 +1767,7 @@ function fireAlert(event, acc, title, body, info = {}) {
 const CAPTURE_SOUND_GAP_MS = 700;
 let lastCaptureSoundAt = 0;
 function fireCaptureSound(acc, count) {
+    emitBell('capture', acc, '', { count });
     const now = Date.now();
     if (now - lastCaptureSoundAt < CAPTURE_SOUND_GAP_MS) return;
     lastCaptureSoundAt = now;
@@ -1870,11 +1881,13 @@ function alertTick() {
             const depCount = Number(cap?.depot?.count || 0);
             const colCount = Number(cap?.colecao?.count || 0);
             const alvo = colCount > depCount ? `Coleção (${colCount}/3000)` : `Depósito (${depCount}/3000)`;
+            emitBell('depotCapDanger', acc, `${nick}: ${alvo} em ${Math.round(maxCapPct)}%. Venda, sacrifique ou limpe excedentes.`);
             notifyWindows('depotCapDanger', acc, `Capacidade crítica: Conta ${acc}`, `${nick}: ${alvo} em ${Math.round(maxCapPct)}%. Venda, sacrifique ou limpe excedentes.`);
         }
         base.capBand = capBand;
 
         if ((pityGarantido && !base.pityGarantido) || pityNoticeTs > base.pityNoticeTs || freshPityLog) {
+            emitBell('pityShiny', acc, `${nick}: garantia de Lure ativada (50/50 bolas)!`);
             notifyWindows('pityShiny', acc, `Pity Shiny garantido: Conta ${acc}`, `${nick}: garantia de Lure ativada (50/50 bolas)!`);
         }
         base.pityGarantido = pityGarantido;
@@ -1891,12 +1904,14 @@ function alertTick() {
                     base.notifiedEvents.add(evKey);
                     const evLabel = evType === 'raid' ? 'Raid Gigantamax' : 'Showdown';
                     const minLeft = Math.max(1, Math.ceil(remMs / 60_000));
+                    emitBell('eventClosing', acc, `${nick} ainda não está inscrito (${minLeft} min restantes).`);
                     notifyWindows('eventClosing', acc, `${evLabel} fechando: Conta ${acc}`, `${nick} ainda não está inscrito (${minLeft} min restantes).`);
                 }
             }
         }
 
         if (base.gymBuffPct > 0 && gymBuffPct < base.gymBuffPct) {
+            emitBell('gymLost', acc, `${nick}: bônus de ginásio caiu de ${base.gymBuffPct}% para ${gymBuffPct}%.`);
             notifyWindows('gymLost', acc, `Ginásio perdido: Conta ${acc}`, `${nick}: bônus de ginásio caiu de ${base.gymBuffPct}% para ${gymBuffPct}%.`);
         }
         base.gymBuffPct = gymBuffPct;
@@ -2454,7 +2469,7 @@ function registerIpcHandlers() {
                 volume: Math.min(1, Math.max(0, Number(patch.eventVolume))),
             };
         }
-        if (patch.event && SOUND_EVENTS.includes(patch.event) && ['toast', 'os'].includes(patch.channel) && typeof patch.value === 'boolean') {
+        if (patch.event && SOUND_EVENTS.includes(patch.event) && ['toast', 'os', 'bell'].includes(patch.channel) && typeof patch.value === 'boolean') {
             soundCfg.events[patch.event] = { ...(soundCfg.events[patch.event] || {}), [patch.channel]: patch.value };
         }
         saveSoundCfg();
@@ -2470,7 +2485,7 @@ function registerIpcHandlers() {
         if (SOUND_EVENTS.includes(event)) {
             removeSoundFile(soundCfg.events[event]?.file);
             const prev = soundCfg.events[event] || {};
-            soundCfg.events[event] = { ...defaultSoundCfg().events[event], enabled: prev.enabled !== false, toast: prev.toast !== false, os: prev.os !== false };
+            soundCfg.events[event] = { ...defaultSoundCfg().events[event], enabled: prev.enabled !== false, toast: prev.toast !== false, os: prev.os !== false, bell: prev.bell !== false };
             saveSoundCfg();
             broadcastSoundCfg(event);
         }

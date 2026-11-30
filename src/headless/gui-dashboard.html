@@ -126,7 +126,8 @@
     .recent-drop-line.rare { color: #fde68a; }
     .inv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin-top: 10px; }
     .inv-chip { background: var(--card-alt); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; display: flex; justify-content: space-between; }
-    .hunt-bar { display: flex; gap: 8px; margin-top: 12px; }
+    .hunt-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .hunt-bar input { flex: 1 1 150px; min-width: 0; }
     select, input[type="number"], input[type="password"] {
       background: #0b1120;
       color: var(--text);
@@ -203,7 +204,8 @@
             </div>
           </div>
           <div class="hunt-bar">
-            <select id="huntSelect"></select>
+            <input type="text" id="huntSelect" list="huntOptions" autocomplete="off" spellcheck="false" placeholder="Buscar hunt" aria-label="Buscar hunt por nome" />
+            <datalist id="huntOptions"></datalist>
             <button id="btnChangeHunt" onclick="changeHunt()" style="white-space:nowrap;">Trocar Hunt</button>
             <button id="btnGoCenter" onclick="postAction('go-center')" style="white-space:nowrap;">Centro Medico</button>
           </div>
@@ -494,6 +496,7 @@
     </div>
   </div>
 
+  <script src="/assets/search-picker.js"></script>
   <script>
     let cfgDirty = false;
     let lastHuntSig = '';
@@ -763,7 +766,7 @@
     }
 
     async function changeHunt() {
-      const slug = document.getElementById('huntSelect').value;
+      const slug = window.nexoSearchPicker.value(document.getElementById('huntSelect'), true);
       if (slug) await postAction('set-hunt', { slug });
     }
 
@@ -885,12 +888,19 @@
       }
 
       const hunts = data.hunts || [];
-      const huntSig = `${hunts.length}:${t.huntSlug || ''}`;
+      const huntSig = JSON.stringify(hunts.map(({ slug, nome, nivel }) => [slug, nome, nivel]));
       const sel = document.getElementById('huntSelect');
-      if (huntSig !== lastHuntSig && document.activeElement !== sel) {
+      if (huntSig !== lastHuntSig) {
         lastHuntSig = huntSig;
-        sel.innerHTML = hunts.map((h) => `<option value="${h.slug}">${h.nome} (Nv ${h.nivel})</option>`).join('');
-        if (t.huntSlug) sel.value = t.huntSlug;
+        delete sel.dataset.current;
+        window.nexoSearchPicker.update(sel, hunts.map((h) => ({
+          id: h.slug, name: h.nome, label: `${h.nome} (Nv ${h.nivel})`,
+        })));
+      }
+      const currentHunt = t.huntSlug || '';
+      if (document.activeElement !== sel && sel.dataset.current !== currentHunt) {
+        sel.dataset.current = currentHunt;
+        window.nexoSearchPicker.select(sel, currentHunt);
       }
       const btnCenter = document.getElementById('btnGoCenter');
       const btnHunt = document.getElementById('btnChangeHunt');
