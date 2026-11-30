@@ -105,6 +105,20 @@ nb.checked = false; nb.dispatchEvent(new w.Event('change', { bubbles: true }));
 click($('btnBellCfg')); click($('bellTabNeed'));
 check('pendência de voto some quando desligada', !/Voto diário/.test($('bellList').textContent));
 
+click($('btnBellCfg'));
+const setWarningBell = (enabled) => {
+    const input = $('bellCfg').querySelector('input[data-bell-ev="accWarn"]');
+    input.checked = enabled;
+    input.dispatchEvent(new w.Event('change', { bubbles: true }));
+};
+setWarningBell(false);
+w.hubUi.bellFromToast({ event: 'accWarn', account: 2, text: 'Aviso local bloqueado' });
+setWarningBell(true);
+w.hubUi.bellFromToast({ event: 'accWarn', account: 2, text: 'Aviso local liberado' });
+click($('btnBellCfg')); click($('bellTabFeed'));
+assert.doesNotMatch(txt('bellList'), /Aviso local bloqueado/);
+assert.match(txt('bellList'), /Aviso local liberado/);
+
 console.log(pass.map(([n, ok, x]) => `${ok ? 'OK  ' : 'FALHOU'} ${n}${!ok && x ? ' -> ' + x : ''}`).join('\n'));
 console.log('erros capturados:', errors.length ? '\n' + errors.join('\n') : 'nenhum');
 process.exit(pass.every(([, ok]) => ok) ? 0 : 1);

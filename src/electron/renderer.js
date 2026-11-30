@@ -3848,8 +3848,6 @@ function setToastPos(pos) {
     toastsEnabled = valid !== 'off';
     try {
         localStorage.setItem('nexo_toast_enabled', toastsEnabled ? '1' : '0');
-    // O sino tem canal próprio: guarda o aviso mesmo com o aviso flutuante (Hub) desligado
-    if (event) hubHook('bellFromToast', { event, text: text || card?.name || '', account });
         if (valid !== 'off') localStorage.setItem('nexo_toast_pos', valid);
     } catch { /* ignore */ }
     applyToastPosition();
@@ -3860,6 +3858,8 @@ function showToast({
     kind = 'info', title = 'Nexo PokeBot', text = '', account = null, onClick = null,
     actionLabel = '', card = null, duration = 0, event = '',
 } = {}) {
+    // O sino também guarda avisos quando o canal flutuante está desligado.
+    if (event) hubHook('bellFromToast', { event, text: text || card?.name || '', account });
     if (event && soundCfg?.events?.[event]?.toast === false) return;
     const meta = toastVisualMeta({ kind, text, event, card });
     hubHook('recordEvent', { kind, title, text, account, event, card, ts: Date.now() });
