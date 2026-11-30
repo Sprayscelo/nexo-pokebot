@@ -1299,7 +1299,7 @@ select:focus, input:focus, textarea:focus {
   gap: 6px;
   margin-top: 9px;
 }
-.hunt-row select {
+.hunt-row #huntSelect {
   flex: 1 1 150px;
   min-width: 120px;
 }
@@ -3369,7 +3369,7 @@ body.dragging-card .tab-panel > .card:not(.card-dragging) { transition: transfor
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
   margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);
 }
-.trainer-add-row select { flex: 1 1 200px; min-width: 0; }
+.trainer-add-row #trainerPokeSelect { flex: 1 1 200px; min-width: 0; }
 .trainer-add-row input[type="number"] { width: 84px; }
 .sniper-top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sniper-add-row input[type="text"] { flex: 1 1 180px; min-width: 0; }

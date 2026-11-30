@@ -3790,10 +3790,10 @@ test('topcatch: usa o /hunt assim que há ranking e permite rotacionar para úni
     }).targetSlug, 'alto');
 });
 
-test('topcatch com pokemon caido no chao passa pelo Centro Medico para trocar de mapa sem travar', () => {
+test('topcatch troca direto quando o campo só tem caídos já capturados na semana', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pokebot-tc-corpse-'));
     try {
-        let fakeNow = 1_700_000_200_000;
+        const fakeNow = 1_700_000_200_000;
         const sent = [];
         const controller = createHeadlessController({
             cwd: dir,
@@ -3847,7 +3847,7 @@ test('topcatch com pokemon caido no chao passa pelo Centro Medico para trocar de
                 mobs: [{ s: 's2', n: 'Caterpie', speciesId: 10, nv: 10, x: true, xr: 20_000 }],
             }));
 
-            // Recebe a lista semanal contendo Caterpie (10) -> hunt-a concluida, deve ir para hunt-b via Centro
+            // A lista semanal confirma que a primeira hunt está concluída.
             hooks.onFrame(JSON.stringify({
                 t: 'topCatch',
                 s: week,
@@ -3856,18 +3856,8 @@ test('topcatch com pokemon caido no chao passa pelo Centro Medico para trocar de
                 n: 1,
             }));
 
-            assert.equal(controller.getSnapshot({ includeHunts: false }).trainer.pendingHuntSlug, 'hunt-b');
-            assert.ok(sent.some((m) => m.t === 'centro.ir'), 'deve enviar centro.ir quando ha caido no chao');
-            assert.equal(sent.some((m) => m.t === 'hunt.select' && m.slug === 'hunt-b'), false, 'nao tenta hunt.select direto com caido no chao');
-
-            // Ao chegar no Centro Medico, limpa o campo e entra direto na proxima hunt
-            fakeNow += 500;
-            hooks.onFrame(JSON.stringify({
-                t: 'estado',
-                estado: { noCentro: true, huntSlug: null, servidorAgora: fakeNow, centroLivreEm: 0 },
-            }));
-
-            assert.ok(sent.some((m) => m.t === 'hunt.select' && m.slug === 'hunt-b'), 'deve enviar hunt.select para hunt-b assim que chegar no Centro');
+            assert.equal(sent.some((m) => m.t === 'centro.ir'), false);
+            assert.ok(sent.some((m) => m.t === 'hunt.select' && m.slug === 'hunt-b'));
             assert.equal(controller.getSnapshot({ includeHunts: false }).trainer.pendingHuntSlug, null);
         } finally {
             controller.stop();

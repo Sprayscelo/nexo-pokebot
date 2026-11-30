@@ -153,6 +153,7 @@ const APP_VERSION = (() => {
     }
 })();
 const DEFAULT_DASHBOARD_PATH = resolve(HERE, 'gui-dashboard.html');
+const SEARCH_PICKER_ASSET_PATH = resolve(HERE, '../electron/search-picker.js');
 const DEFAULT_ICON_PNG_PATH = resolve(REPO_ROOT, 'assets', 'nexo-pokebot-icon.png');
 
 // Campos do Pokemon que viram a "ficha" do shiny na HUD. O protocolo do jogo nao
@@ -2800,7 +2801,6 @@ export function createHeadlessController(options = {}) {
     let battleKillsWithoutCampo = 0;
     let campoFeedDegraded = false;
     let pendingHuntSlug = null;
-    let lastCenterEscapeAt = 0;
     let huntFlushTimer = null;
     let campoDrainTimer = null;
 
@@ -3515,10 +3515,6 @@ export function createHeadlessController(options = {}) {
         }
         return false;
     };
-    const hasLeftoverFallenCorpses = (state = merger.getState()) => (
-        Boolean(state && !state.noCentro) &&
-        field.getFallenCorpses(getSyncedNowMs(), false).length > 0
-    );
     const hasLiveMobInField = () => field.getMobs().some((mob) => !mob.morto && Number(mob.hp ?? 0) > 0);
     const getCombatLockMs = (state = merger.getState()) => {
         if (!state || state.noCentro || (!state.huntSlug && !state.safari?.dentro) || state.casa?.dentro || state.boss?.arena) {
@@ -4176,17 +4172,6 @@ export function createHeadlessController(options = {}) {
             if (waitMs > 0) {
                 pushLog('info', `${reasonLabel}: troca para ${huntLabel} agendada (${(waitMs / 1000).toFixed(1)}s fora de combate).`);
             }
-            return true;
-        }
-        if (hasLeftoverFallenCorpses(state)) {
-            pendingHuntSlug = slug;
-            if (nowFn() - lastCenterEscapeAt >= 3000) {
-                lastCenterEscapeAt = nowFn();
-                if (sendFrame({ t: 'centro.ir' })) {
-                    pushLog('info', `${reasonLabel}: pokémons caídos no chão, voltando ao Centro Médico para trocar para ${huntLabel}.`);
-                }
-            }
-            schedulePendingHuntFlush(1300);
             return true;
         }
         if (sendFrame({ t: 'hunt.select', slug })) {
@@ -6333,16 +6318,6 @@ export function createHeadlessController(options = {}) {
         }
         const slug = pendingHuntSlug;
         const huntLabel = catalog.huntNames?.[slug] || slug;
-        if (hasLeftoverFallenCorpses(state)) {
-            if (nowFn() - lastCenterEscapeAt >= 3000) {
-                lastCenterEscapeAt = nowFn();
-                if (sendFrame({ t: 'centro.ir' })) {
-                    pushLog('info', `Pokémons caídos no chão: voltando ao Centro Médico para trocar para ${huntLabel}.`);
-                }
-            }
-            schedulePendingHuntFlush(1300);
-            return false;
-        }
         pendingHuntSlug = null;
         if (sendFrame({ t: 'hunt.select', slug })) {
             tracker.lastHuntSlug = slug;
@@ -6353,17 +6328,17 @@ export function createHeadlessController(options = {}) {
         return false;
     };
 
-    const schedulePendingHuntFlush = (minDelayMs = 0) => {
+    const schedulePendingHuntFlush = () => {
         clearHuntFlushTimer();
         if (disposed || !pendingHuntSlug) return;
         const stNow = merger.getState();
         const waitMs = Math.max(getCombatLockMs(stNow), getHuntSwapLockMs());
         const fieldBusy = hasFieldCatchPriority(stNow, { nextSlug: pendingHuntSlug });
-        if (minDelayMs <= 0 && waitMs <= 0 && !fieldBusy) {
+        if (waitMs <= 0 && !fieldBusy) {
             flushPendingHunt();
             return;
         }
-        const delayMs = Math.max(minDelayMs, waitMs > 0 ? Math.min(waitMs + 80, 15_000) : 1300);
+        const delayMs = waitMs > 0 ? Math.min(waitMs + 80, 15_000) : 1300;
         huntFlushTimer = setTimeout(() => {
             huntFlushTimer = null;
             flushPendingHunt();
@@ -8336,6 +8311,12 @@ export async function startGuiServer(options = {}) {
                 'Cache-Control': 'no-store',
             });
             res.end(html);
+            return;
+        }
+
+        if (req.method === 'GET' && urlPath === '/assets/search-picker.js' && existsSync(SEARCH_PICKER_ASSET_PATH)) {
+            res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
+            res.end(readFileSync(SEARCH_PICKER_ASSET_PATH));
             return;
         }
 

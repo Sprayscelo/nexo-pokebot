@@ -2439,20 +2439,17 @@ function renderActiveAccountPanel() {
             .catch(() => {})
             .finally(() => { huntsLoading = false; });
     }
-    if (sharedHunts.length !== huntsPopulatedCount && document.activeElement !== huntSel) {
+    if (sharedHunts.length !== huntsPopulatedCount) {
         huntsPopulatedCount = sharedHunts.length;
-        const frag = document.createDocumentFragment();
-        if (sharedHunts.length > 0) {
-            for (const h of sharedHunts) {
-                frag.appendChild(new Option(`${h.nome} (Nv ${h.nivel})`, h.slug));
-            }
-        } else {
-            frag.appendChild(new Option('Conecte para listar hunts', ''));
-        }
-        huntSel.replaceChildren(frag);
+        delete huntSel.dataset.current;
+        window.nexoSearchPicker.update(huntSel, sharedHunts.map((h) => ({
+            id: h.slug, name: h.nome, label: `${h.nome} (Nv ${h.nivel})`,
+        })));
     }
-    if (t.huntSlug && document.activeElement !== huntSel && huntSel.value !== t.huntSlug) {
-        huntSel.value = t.huntSlug;
+    const currentHuntKey = `${activeAccount}|${t.huntSlug || ''}`;
+    if (sharedHunts.length && document.activeElement !== huntSel && huntSel.dataset.current !== currentHuntKey) {
+        huntSel.dataset.current = currentHuntKey;
+        window.nexoSearchPicker.select(huntSel, t.huntSlug);
     }
     refreshHuntAndCenterButtons();
     renderCollectionCard(data);
@@ -2720,15 +2717,14 @@ function renderTrainerCard(data) {
         const selList = pokes.filter((p) => !queuedIds.has(String(p.id)));
         const selSig = `${activeAccount}|${selList.map((p) => `${p.id}:${p.level}:${p.location}`).join(';')}`;
         if (sel.dataset.sig !== selSig) {
+            const accountChanged = sel.dataset.account !== String(activeAccount);
+            sel.dataset.account = String(activeAccount);
             sel.dataset.sig = selSig;
-            sel.replaceChildren(
-                ...(selList.length
-                    ? selList.map((p) => {
-                        const locLabel = p.location === 'equipe' ? 'Equipe' : (p.location === 'colecao' ? 'Coleção' : 'Depot');
-                        return new Option(`${p.shiny ? '★ ' : ''}${p.name} (Nv ${p.level} · ${locLabel})`, String(p.id));
-                    })
-                    : [new Option(pokes.length ? 'Todos os listados já estão na fila' : 'Conecte a conta para listar Pokémon', '')])
-            );
+            sel.placeholder = selList.length ? 'Buscar Pokémon' : (pokes.length ? 'Todos já estão na fila' : 'Conecte para listar Pokémon');
+            window.nexoSearchPicker.update(sel, selList.map((p) => {
+                const locLabel = p.location === 'equipe' ? 'Equipe' : (p.location === 'colecao' ? 'Coleção' : 'Depot');
+                return { id: p.id, name: p.name, label: `${p.shiny ? '★ ' : ''}${p.name} (Nv ${p.level} · ${locLabel})` };
+            }), accountChanged ? '' : undefined);
         }
     }
 
@@ -5473,19 +5469,19 @@ function renderAutomationExtras(data) {
     const team = getTeamChoices(data);
     const refSel = $('refinePokeSel');
     if (refSel && document.activeElement !== refSel) {
-        const sig = `${activeAccount}|${team.map((p) => `${p.id}:${p.name}`).join(';')}`;
+        const sig = `${activeAccount}|${team.map((p) => `${p.id}:${p.name}:${p.level}`).join(';')}`;
         if (refSel.dataset.sig !== sig) {
+            const accountChanged = refSel.dataset.account !== String(activeAccount);
+            refSel.dataset.account = String(activeAccount);
             refSel.dataset.sig = sig;
-            refSel.replaceChildren(
-                ...(team.length
-                    ? team.map((p) => new Option(`${p.name} (Nv ${p.level})`, String(p.id)))
-                    : [new Option('Sem Pokémon', '')])
-            );
+            window.nexoSearchPicker.update(refSel, team.map((p) => ({
+                id: p.id, name: p.name, label: `${p.name} (Nv ${p.level})`,
+            })), accountChanged ? team[0]?.id : undefined);
         }
     }
     const statSel = $('refineStatSel');
-    const chosenId = refSel?.value;
-    const chosenPoke = team.find((p) => String(p.id) === String(chosenId)) || team[0];
+    const chosenId = window.nexoSearchPicker.value(refSel);
+    const chosenPoke = team.find((p) => String(p.id) === chosenId);
     const asm = gi.activeStatsMeta;
     const chosenStat = statSel?.value || 'hp';
     let curRefRaw = (asm && String(asm.id) === String(chosenPoke?.id) && asm.refino != null)
@@ -5502,7 +5498,7 @@ function renderAutomationExtras(data) {
         : '';
     setText($('refinePreview'), chosenPoke
         ? `${chosenPoke.name} · ${chosenStat} Nv ${curLvl} -> ${curLvl + 1}: ${fmtNum(nextCost)} gold${sugTxt}`
-        : 'Conecte a conta para calcular o próximo refino ótimo.');
+        : 'Selecione um Pokémon para calcular o próximo refino.');
 
     renderOwnListings(data);
 }
@@ -6120,7 +6116,7 @@ function wireEvents() {
     $('btnOpenWeb').addEventListener('click', () => sendAction('open-panel'));
 
     $('btnChangeHunt').addEventListener('click', () => {
-        const slug = $('huntSelect').value;
+        const slug = window.nexoSearchPicker.value($('huntSelect'), true);
         if (slug) sendAction('set-hunt', { slug });
     });
     $('btnGoCenter').addEventListener('click', () => sendAction('go-center'));
@@ -6232,7 +6228,7 @@ function wireEvents() {
     $('cTrainerMode')?.addEventListener('change', (ev) => sendAction('set-config', { config: { trainerMode: ev.target.value } }));
     $('cTrainerStep')?.addEventListener('change', (ev) => sendAction('set-config', { config: { trainerStepLevels: Number(ev.target.value) || 50 } }));
     $('btnTrainerAdd')?.addEventListener('click', async () => {
-        const idRaw = $('trainerPokeSelect')?.value;
+        const idRaw = window.nexoSearchPicker.value($('trainerPokeSelect'), true);
         const targetLvl = Math.max(2, Math.floor(Number($('trainerTargetLvl')?.value || 200) || 200));
         if (!idRaw) return;
         const tr = snapshots[activeAccount]?.xpTrainer;
@@ -6343,8 +6339,9 @@ function wireEvents() {
                 const idMatch = rawSp.match(/#(\d+)\)?$/) || rawSp.match(/^(\d+)$/);
                 let found = idMatch ? speciesList.find((sp) => Number(sp.id) === Number(idMatch[1])) : null;
                 if (!found) {
-                    const clean = rawSp.toLowerCase();
-                    found = speciesList.find((sp) => sp.name.toLowerCase() === clean) || speciesList.find((sp) => sp.name.toLowerCase().includes(clean));
+                    const { normalize } = window.nexoSearchPicker;
+                    const clean = normalize(rawSp);
+                    found = speciesList.find((sp) => normalize(sp.name) === clean) || speciesList.find((sp) => normalize(sp.name).includes(clean));
                 }
                 speciesId = found ? Number(found.id) : (idMatch ? Number(idMatch[1]) : 0);
                 speciesName = found ? found.name : rawSp.replace(/\s*\(#\d+\)$/, '').trim();
@@ -6378,8 +6375,9 @@ function wireEvents() {
         const idMatch = rawText.match(/#(\d+)\)?$/) || rawText.match(/^(\d+)$/);
         let found = idMatch ? cat.find((it) => Number(it.id) === Number(idMatch[1])) : null;
         if (!found) {
-            const clean = rawText.toLowerCase();
-            found = cat.find((it) => it.name.toLowerCase() === clean) || cat.find((it) => it.name.toLowerCase().includes(clean));
+            const { normalize } = window.nexoSearchPicker;
+            const clean = normalize(rawText);
+            found = cat.find((it) => normalize(it.name) === clean) || cat.find((it) => normalize(it.name).includes(clean));
         }
         const itemId = found ? Number(found.id) : (idMatch ? Number(idMatch[1]) : 0);
         if (!itemId || itemId <= 0) {
@@ -6852,14 +6850,14 @@ function wireEvents() {
         if (snapshots[activeAccount]) renderAutomationExtras(snapshots[activeAccount]);
     });
     $('btnRefineNow')?.addEventListener('click', () => {
-        const pRaw = $('refinePokeSel')?.value;
+        const pRaw = window.nexoSearchPicker.value($('refinePokeSel'), true);
         const stat = $('refineStatSel')?.value || 'hp';
         if (!pRaw) return;
         const pokemonId = Number.isFinite(Number(pRaw)) ? Number(pRaw) : pRaw;
         void runGameAction('refine-pokemon', { pokemonId, stat }, `Refino (${stat})`);
     });
     $('btnPokemonMega')?.addEventListener('click', () => {
-        const pRaw = $('refinePokeSel')?.value;
+        const pRaw = window.nexoSearchPicker.value($('refinePokeSel'), true);
         if (!pRaw) {
             showToast({ kind: 'warn', title: 'Ativar Mega', text: 'Selecione um Pokémon.' });
             return;
@@ -6868,7 +6866,7 @@ function wireEvents() {
         void runGameAction('pokemon-mega', { pokemonId }, 'Ativar Mega');
     });
     $('btnApplyTm')?.addEventListener('click', () => {
-        const pRaw = $('refinePokeSel')?.value;
+        const pRaw = window.nexoSearchPicker.value($('refinePokeSel'), true);
         const itemId = Math.floor(Number($('tmItemIdInput')?.value || 0));
         if (!pRaw || !Number.isFinite(itemId) || itemId < 1) {
             showToast({ kind: 'warn', title: 'Aplicar TM', text: 'Selecione um Pokémon e informe o ID do TM.' });
@@ -6878,7 +6876,7 @@ function wireEvents() {
         void runGameAction('tm-apply', { pokemonId, itemId }, `Aplicar TM #${itemId}`);
     });
     $('btnReduceLevel')?.addEventListener('click', () => {
-        const pRaw = $('refinePokeSel')?.value;
+        const pRaw = window.nexoSearchPicker.value($('refinePokeSel'), true);
         const nivelAlvo = Math.floor(Number($('reduceLvlInput')?.value || 0));
         if (!pRaw || !Number.isFinite(nivelAlvo) || nivelAlvo < 1) {
             showToast({ kind: 'warn', title: 'Reduzir nível', text: 'Informe um Pokémon e um nível alvo válido.' });

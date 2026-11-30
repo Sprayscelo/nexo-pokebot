@@ -535,7 +535,8 @@
             <div class="card" data-card="hunt">
               <h3>Hunt e objetivo</h3>
               <div class="hunt-row">
-                <select id="huntSelect" aria-label="Hunt"></select>
+                <input type="text" id="huntSelect" list="huntOptions" autocomplete="off" spellcheck="false" placeholder="Buscar hunt" aria-label="Buscar hunt por nome" />
+                <datalist id="huntOptions"></datalist>
                 <button type="button" class="btn" id="btnChangeHunt">Trocar hunt</button>
                 <button type="button" class="btn center-btn" id="btnGoCenter" title="Ir para o Centro Médico (disponível ao sair de combate, mesma contagem da troca de hunt)">Centro Médico</button>
               </div>
@@ -868,7 +869,7 @@
                 <div class="util-acc-body">
                   <div class="refine-summary" id="refinePreview">Conecte a conta para calcular o próximo refino ótimo.</div>
                   <div class="form-grid" style="margin-top:6px;">
-                    <div class="field"><label for="refinePokeSel">Pokémon</label><select id="refinePokeSel"></select></div>
+                    <div class="field"><label for="refinePokeSel">Pokémon</label><input type="text" id="refinePokeSel" list="refinePokeOptions" autocomplete="off" spellcheck="false" placeholder="Buscar Pokémon" /><datalist id="refinePokeOptions"></datalist></div>
                     <div class="field"><label for="refineStatSel">Stat</label>
                       <select id="refineStatSel">
                         <option value="hp">HP</option>
@@ -988,7 +989,8 @@
                 <div class="field"><label for="cTrainerStep">Degrau (níveis por rodada)</label><input type="number" id="cTrainerStep" min="5" max="1000" step="5" value="50" /></div>
               </div>
               <div class="trainer-add-row">
-                <select id="trainerPokeSelect" aria-label="Escolher Pokémon para treinar"></select>
+                <input type="text" id="trainerPokeSelect" list="trainerPokeOptions" autocomplete="off" spellcheck="false" placeholder="Buscar Pokémon" aria-label="Buscar Pokémon para treinar" />
+                <datalist id="trainerPokeOptions"></datalist>
                 <input type="number" id="trainerTargetLvl" min="2" max="10000" step="10" value="200" title="Nível alvo" aria-label="Nível alvo" />
                 <button type="button" class="btn sm primary" id="btnTrainerAdd">Adicionar</button>
               </div>
@@ -1033,9 +1035,9 @@
                   <option value="item">Item</option>
                   <option value="pokemon">Pokémon</option>
                 </select>
-                <input type="text" id="sniperItemInput" list="sniperItemsList" placeholder="Item (ex: Fire Stone ou Ovo Shiny)" spellcheck="false" aria-label="Nome do item no mercado" />
+                <input type="text" id="sniperItemInput" list="sniperItemsList" autocomplete="off" placeholder="Buscar item por nome ou #ID" spellcheck="false" aria-label="Nome do item no mercado" />
                 <datalist id="sniperItemsList"></datalist>
-                <input type="text" id="sniperPokeInput" class="hidden" list="sniperSpeciesList" placeholder="Pokémon (vazio = qualquer)" spellcheck="false" aria-label="Espécie do Pokémon (opcional)" />
+                <input type="text" id="sniperPokeInput" class="hidden" list="sniperSpeciesList" autocomplete="off" placeholder="Buscar Pokémon (vazio = qualquer)" spellcheck="false" aria-label="Espécie do Pokémon (opcional)" />
                 <datalist id="sniperSpeciesList"></datalist>
                 <input type="number" id="sniperMinNota" class="hidden sniper-lvl-input" min="0" max="10" step="0.1" placeholder="Nota mín." aria-label="Nota mínima, por exemplo 3,5" />
                 <input type="number" id="sniperMinPower" class="hidden sniper-lvl-input" min="1" max="5" step="1" placeholder="P mín." aria-label="Potência mínima" />
@@ -1654,6 +1656,7 @@
     <div id="automationSettingsBody" class="automation-settings-body"></div>
   </dialog>
   <script src="game-viewport.js"></script>
+  <script src="search-picker.js"></script>
   <script src="renderer.js"></script>
   <script src="hub-ui.js"></script>
 </body>
