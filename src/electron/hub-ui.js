@@ -1096,6 +1096,7 @@
     }
     function panelEl(p) { return $(`tab-${p}`); }
     function buildDock() {
+        if ($('automationSettings')?.open) return;
         const pane = document.querySelector('.control-pane');
         const scroll = pane?.querySelector('.pane-scroll');
         if (!scroll) return;
@@ -1380,7 +1381,7 @@
         cAutoTeamManage: 'Gerencia trocas automáticas na equipe ao atingir teto Nv+5 (exceto Starter), com HP <= 25% sem poção ou em desvantagem elemental forte.',
         cRevivePotionCombo: 'Usa uma poção imediatamente após um Revive normal (que devolve só 10% do HP) quando o HP ativo estiver abaixo de 40%.',
         cAutoPokedexEvolve: 'Evolui automaticamente espécies prontas na equipe/coleção que ainda faltam na Pokédex.',
-        cTopCatchPreferEasyStage: 'No modo Top Catch, prioriza estágios iniciais com teto de captura mais fácil antes de evoluções avançadas.',
+        cTopCatchPreferEasyStage: 'No foco Mais rápido, usa o estágio mais fácil para desempatar hunts do mesmo nível. Nos outros focos, prioriza o estágio mais fácil na rota.',
         cLives: 'Assiste Twitch e Kick em protocolo leve (sem vídeo, ~40 lives para 4 contas) e resgata as recompensas.',
         cLiveStreak: 'Assiste os primeiros 15 min de cada live no player real da Twitch, invisível, em 160p e sem som, para contar a sequência.',
         cLiveFollow: 'Segue os canais das lives para liberar as recompensas que pedem follow.',
@@ -1598,6 +1599,42 @@
             if (name === 'more') { syncMenuState(); renderLayoutSelect(); }
         }
     }
+    function setupAutomationSettings() {
+        const dialog = $('automationSettings');
+        const panel = $('tab-automation');
+        const accountSelect = $('automationSettingsAccount');
+        const trigger = $('btnAutomationSettings');
+        if (!dialog || !panel || !accountSelect || !trigger) return;
+        const anchor = document.createComment('automation settings');
+        let wasHidden = false;
+        trigger.addEventListener('click', () => {
+            setPopover('more', false);
+            accountSelect.replaceChildren(...ACCOUNTS.map((acc) => {
+                const snapshot = snapshots[acc];
+                const nick = snapshot?.trainer?.nick;
+                const name = nick && nick !== '-' ? nick : snapshot?.session?.nick;
+                return new Option(name ? `Conta ${acc} · ${name}` : `Conta ${acc}`, String(acc));
+            }));
+            accountSelect.value = String(activeAccount);
+            wasHidden = panel.classList.contains('hidden');
+            panel.before(anchor);
+            $('automationSettingsBody').append(panel);
+            panel.classList.remove('hidden');
+            dialog.showModal();
+            renderActiveAccountPanel();
+            renderScope();
+        });
+        accountSelect.addEventListener('change', () => {
+            void flushSave();
+            selectAccount(Number(accountSelect.value));
+        });
+        dialog.addEventListener('close', () => {
+            void flushSave();
+            anchor.replaceWith(panel);
+            panel.classList.toggle('hidden', wasHidden);
+            $('btnMore')?.focus();
+        });
+    }
     let miniHudOpen = false;
     function syncMenuState() {
         const theme = window.nexoIcons?.getTheme() || 'marinho';
@@ -1651,6 +1688,7 @@
         return t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
     }
     function onKey(ev) {
+        if ($('automationSettings')?.open) return;
         if (ev.key === 'Escape') {
             if ($('hubOverlay')) { closeOverlay(); return; }
             for (const name of Object.keys(POPOVERS)) setPopover(name, false);
@@ -1806,18 +1844,6 @@
 
 
             const capPctStr = st.kills > 0 ? `${String(st.capturePerKillPct || 0).replace('.', ',')}%` : '-';
-            const headHtml = `
-              <div class="wv-sum-head">
-                <span class="wv-sum-title">${density === 'compact' ? 'Resumo' : 'Visão geral'}</span>
-                <div class="wv-sum-pos" role="group" aria-label="Posição do resumo da conta ${acc}">
-                  <button type="button" class="wv-sum-btn" data-sum-density="${density === 'compact' ? 'full' : 'compact'}" data-slot="${acc}" title="${density === 'compact' ? 'Mostrar detalhes completos nesta conta' : 'Mostrar só o resumo nesta conta'}">${density === 'compact' ? 'Detalhes' : 'Resumir'}</button>
-                  <button type="button" class="wv-sum-btn${curDock === 'left' ? ' active' : ''}" data-sum-pos="left" data-slot="${acc}" title="Resumo à esquerda nesta conta">Esq</button>
-                  <button type="button" class="wv-sum-btn${curDock === 'right' ? ' active' : ''}" data-sum-pos="right" data-slot="${acc}" title="Resumo à direita nesta conta">Dir</button>
-                  <button type="button" class="wv-sum-btn${curDock === 'bottom' ? ' active' : ''}" data-sum-pos="bottom" data-slot="${acc}" title="Resumo embaixo nesta conta">Baixo</button>
-                  <button type="button" class="wv-sum-btn close" data-sum-pos="close" data-slot="${acc}" title="Ocultar o resumo desta conta">×</button>
-                </div>
-              </div>`;
-
             const pokeHtml = `
               <div class="wv-sum-poke">
                 <div class="wv-sum-sprite${pk?.shiny ? ' shiny' : ''}">${url ? `<img src="${esc(url)}" alt="" data-sprite-dex="${pkDex}" data-sprite-shiny="${pk?.shiny ? '1' : '0'}" data-sprite-step="0" data-sprite-fallback-text="?" />` : '?'}</div>
@@ -1846,7 +1872,7 @@
                     `<div${cls ? ` class="${cls}"` : ''}><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd></div>`
                 ).join('')}</dl>`;
                 const metaHtml = `<div class="wv-sum-compact-meta">Abates: <b>${fmtNum(st.kills)}</b> · Ativo: <b data-sum-uptime>${uptimeTxt}</b></div>`;
-                box.innerHTML = headHtml + pokeHtml + kpisHtml + metaHtml + sparkHtml;
+                box.innerHTML = pokeHtml + kpisHtml + metaHtml + sparkHtml;
                 continue;
             }
 
@@ -1913,7 +1939,7 @@
             }).join('') || '<li class="ev empty">Sem eventos ainda.</li>'}</ul>`;
 
             // Hierarquia: Pokémon (grande) > cards de XP/lucro/capturas > faixa fina de buffs > apoio (chips, PvP, drops) > eventos.
-            box.innerHTML = headHtml + pokeHtml + heroBlock + buffsSection + chipsHtml + pvpHtml + dropsHtml + kpisHtml + eventsHtml;
+            box.innerHTML = pokeHtml + heroBlock + buffsSection + chipsHtml + pvpHtml + dropsHtml + kpisHtml + eventsHtml;
         }
     }
 
@@ -2222,7 +2248,7 @@
         drops: 'Drops', inv: 'Mochila', quick: 'Ações rápidas',
         presets: 'Perfis de Farm', hunt: 'Hunt e objetivo', routines: 'Rotinas',
         prefs: 'Preferências', prey: 'Prey e Auto-Coleção', utilities: 'Sacrifício, Refino e Utilidades',
-        trainer: 'Treinador (Exp. Share e Casas)', sniper: 'Sniper do Mercado',
+        trainer: 'Treinador (Exp. Share e Casas)', sniper: 'Sniper do Mercado', auction: 'Leilão dos Banidos',
         advisor: 'Consultor de Economia',
         alerts: 'Alertas', conn: 'Contas vinculadas', liveStats: 'Recompensas da conta',
         channels: 'Canais e chat', activityLog: 'Registro de eventos', shinyFeed: 'Shinies do servidor',
@@ -2267,6 +2293,14 @@
     }
     let dragCard = null;
     function setupCardDrag() {
+        const finish = () => {
+            if (!dragCard) return;
+            dragCard.draggable = false;
+            dragCard.classList.remove('card-dragging');
+            document.querySelector('.card.card-drop-target')?.classList.remove('card-drop-target');
+            document.body.classList.remove('dragging-card');
+            dragCard = null;
+        };
         document.addEventListener('pointerdown', (ev) => {
             const grip = ev.target.closest('[data-card-act="drag"]');
             const card = grip?.closest('.card[data-card]');
@@ -2282,7 +2316,7 @@
             ev.dataTransfer.effectAllowed = 'move';
             try { ev.dataTransfer.setData('text/plain', card.dataset.card); } catch { /* ignore */ }
             document.body.classList.add('dragging-card');
-            setTimeout(() => card.classList.add('card-dragging'), 0);
+            setTimeout(() => { if (dragCard === card) card.classList.add('card-dragging'); }, 0);
         });
         document.addEventListener('dragover', (ev) => {
             if (!dragCard) return;
@@ -2290,23 +2324,23 @@
             if (!over || over.parentElement !== dragCard.parentElement) return;
             ev.preventDefault();
             ev.dataTransfer.dropEffect = 'move';
-            if (over === dragCard) return;
-            const r = over.getBoundingClientRect();
-            const after = ev.clientY > r.top + r.height / 2;
-            if (after && over.nextElementSibling !== dragCard) over.after(dragCard);
-            else if (!after && over.previousElementSibling !== dragCard) over.before(dragCard);
+            document.querySelector('.card.card-drop-target')?.classList.remove('card-drop-target');
+            if (over !== dragCard) over.classList.add('card-drop-target');
         });
-        document.addEventListener('drop', (ev) => { if (dragCard) ev.preventDefault(); });
-        document.addEventListener('dragend', () => {
+        document.addEventListener('drop', (ev) => {
             if (!dragCard) return;
+            const over = ev.target.closest?.('.card[data-card]');
+            if (!over || over === dragCard || over.parentElement !== dragCard.parentElement) return;
+            ev.preventDefault();
             const card = dragCard;
-            dragCard = null;
-            card.draggable = false;
-            card.classList.remove('card-dragging');
-            document.body.classList.remove('dragging-card');
             const panel = card.closest('.tab-panel');
+            const rect = over.getBoundingClientRect();
+            finish();
+            if (ev.clientY > rect.top + rect.height / 2) over.after(card);
+            else over.before(card);
             if (panel) saveCardOrder(panel);
         });
+        document.addEventListener('dragend', finish);
     }
     sanitizeCards();
     const saveCards = () => LS.set('nexo.cards', cardState);
@@ -2486,6 +2520,7 @@
 
         $('btnBell')?.addEventListener('click', () => setPopover('bell', $('bellPopover').classList.contains('hidden')));
         $('btnMore')?.addEventListener('click', () => setPopover('more', $('moreMenu').classList.contains('hidden')));
+        setupAutomationSettings();
         $('btnUpdateToggle')?.addEventListener('click', () => { setPopover('bell', false); setPopover('more', false); });
         $('btnPixToggle')?.addEventListener('click', () => { setPopover('bell', false); setPopover('more', false); });
         $('bellList')?.addEventListener('click', (ev) => {

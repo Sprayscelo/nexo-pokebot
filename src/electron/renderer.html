@@ -110,6 +110,7 @@
           <button type="button" class="top-icon" id="btnMore" aria-expanded="false" aria-controls="moreMenu" aria-label="Mais opções" title="Mais opções" data-icon="more"></button>
           <div class="top-popover more-menu hidden" id="moreMenu" role="menu" aria-label="Mais opções">
             <div class="menu-sec">
+              <button type="button" class="btn sm" id="btnAutomationSettings" aria-haspopup="dialog">Configurações de automação</button>
               <button type="button" class="btn sm" id="btnJornadaPilot" aria-haspopup="dialog">Jornada PokeNex</button>
             </div>
             <div class="menu-sec">
@@ -202,8 +203,9 @@
                 <button type="button" data-wv-scale="100" role="radio">100%</button>
               </div>
               <div class="mini-seg" id="wvLayoutSeg" role="radiogroup" aria-label="Layout preferido do jogo embutido">
-                <button type="button" data-wv-layout="desktop" role="radio" title="Usa o layout de computador sempre que a tela comportar">Layout de PC</button>
-                <button type="button" data-wv-layout="mobile" role="radio" title="Força o layout de celular, que preenche a tela com botões grandes">Layout de celular</button>
+                <button type="button" data-wv-layout="auto" role="radio" title="Muda entre PC e celular conforme o espaço de cada tela">Layout automático</button>
+                <button type="button" data-wv-layout="desktop" role="radio" title="Mantém o layout de PC; telas estreitas podem rolar na horizontal">Layout de PC</button>
+                <button type="button" data-wv-layout="mobile" role="radio" title="Mantém o layout de celular com a escala selecionada">Layout de celular</button>
               </div>
               <div class="menu-label" data-icon="bell" style="margin-top:8px;">Avisos flutuantes (Hub)</div>
               <div class="mini-seg" id="toastPosSeg" role="radiogroup" aria-label="Posição dos avisos flutuantes">
@@ -557,7 +559,7 @@
                   <option value="ouro">Ouro/h (/hunt)</option>
                   <option value="shiny">Shiny/h (/hunt)</option>
                   <option value="otimizado">Otimizado: XP + captura (/hunt)</option>
-                  <option value="fast">Mais rápido (menor nível)</option>
+                  <option value="fast">Mais rápido (menor nível da hunt)</option>
                 </select>
               </div>
               <div class="cfg-group-title">Troca automática de /hunt</div>
@@ -583,7 +585,7 @@
                 <label class="toggle-item"><input type="checkbox" id="cAutoTeamManage" /> Auto-gestão da equipe (teto Nv+5 exceto Starter / HP baixo / fraqueza)</label>
                 <label class="toggle-item"><input type="checkbox" id="cRevivePotionCombo" checked /> Usar Poção logo após Revive normal (205 = 10% HP)</label>
                 <label class="toggle-item"><input type="checkbox" id="cAutoPokedexEvolve" /> Auto-evoluir espécies pendentes na Pokédex</label>
-                <label class="toggle-item"><input type="checkbox" id="cTopCatchPreferEasyStage" checked /> Priorizar estágios iniciais fáceis no Top Catch</label>
+                <label class="toggle-item"><input type="checkbox" id="cTopCatchPreferEasyStage" checked /> Preferir estágios mais fáceis no Top Catch</label>
                 <label class="toggle-item with-sub"><input type="checkbox" id="cPvpQueue" /><span class="toggle-copy"><span>Ficar na fila do PvP ranqueado</span><span class="toggle-sub">Entra na fila e volta depois de cada partida, respeitando a espera do jogo. Funciona sem VIP; o resultado de cada partida vai para o registro.</span></span></label>
                 <label class="toggle-item with-sub"><input type="checkbox" id="cPvpMonitor" checked /><span class="toggle-copy"><span>Monitor de PvP: parar a fila se começar a perder demais</span><span class="toggle-sub">Vitória rende mais PR do que a derrota tira (cerca de +13 e -9). O monitor calcula, com as partidas da sessão, quantas derrotas seguidas já passam do normal e para a fila antes do prejuízo crescer. Para recomeçar, desligue e ligue a fila.</span></span></label>
                 <div class="field"><label for="cPvpMonitorLevel">Sensibilidade do monitor de PvP</label>
@@ -692,7 +694,7 @@
                     <option value="ouro">Ouro/h (/hunt)</option>
                     <option value="shiny">Shiny/h (/hunt)</option>
                     <option value="otimizado">Otimizado: XP + captura (/hunt)</option>
-                    <option value="fast">Mais rápido (menor nível)</option>
+                    <option value="fast">Mais rápido (menor nível da hunt)</option>
                   </select>
                 </div>
                 <div class="cfg-group-title">Lives</div>
@@ -994,6 +996,23 @@
               <ul class="trainer-queue" id="trainerQueueList"></ul>
             </div>
 
+            <div class="card" data-card="auction">
+              <h3>Leilão dos Banidos</h3>
+              <form id="auctionSearchForm" class="auction-controls">
+                <input id="auctionSearch" placeholder="Buscar Pokémon" aria-label="Buscar Pokémon no leilão" maxlength="40" />
+                <button type="submit" class="btn sm">Buscar lotes</button>
+                <button type="button" class="btn sm" id="auctionMine">Meus lances</button>
+              </form>
+              <form id="auctionBidForm" class="auction-controls">
+                <select id="auctionLot" aria-label="Lote do leilão" required></select>
+                <input id="auctionCap" type="number" min="2" step="1" required placeholder="Teto em Gemas" aria-label="Lance total máximo em Gemas" />
+                <button type="submit" class="btn sm primary" id="auctionArm" disabled>Ativar lances</button>
+                <button type="button" class="btn sm danger" id="auctionStop" disabled>Desligar</button>
+              </form>
+              <div class="hint-text" id="auctionLotDetails"></div>
+              <div class="hint-text" id="auctionStatus" role="status"></div>
+            </div>
+
             <div class="card" id="sniperCard" data-card="sniper">
               <div class="card-head-row">
                 <h3>Sniper do Mercado (Gold e Gemas)</h3>
@@ -1019,8 +1038,11 @@
                 <datalist id="sniperItemsList"></datalist>
                 <input type="text" id="sniperPokeInput" class="hidden" list="sniperSpeciesList" placeholder="Pokémon (vazio = qualquer)" spellcheck="false" aria-label="Espécie do Pokémon (opcional)" />
                 <datalist id="sniperSpeciesList"></datalist>
-                <input type="number" id="sniperMinLevel" class="hidden sniper-lvl-input" min="1" max="10000" step="10" placeholder="Nv mín." title="Nível mínimo do Pokémon" aria-label="Nível mínimo" />
-                <input type="number" id="sniperMaxLevel" class="hidden sniper-lvl-input" min="0" max="10000" step="10" placeholder="Nv máx." title="Nível máximo opcional (0 = sem limite)" aria-label="Nível máximo" />
+                <input type="number" id="sniperMinNota" class="hidden sniper-lvl-input" min="0" max="10" step="0.1" placeholder="Nota mín." aria-label="Nota mínima, por exemplo 3,5" />
+                <input type="number" id="sniperMinPower" class="hidden sniper-lvl-input" min="1" max="5" step="1" placeholder="P mín." aria-label="Potência mínima" />
+                <input type="number" id="sniperMinIv" class="hidden sniper-lvl-input" min="0" max="192" step="1" placeholder="IV mín." aria-label="Soma mínima dos IVs" />
+                <input type="number" id="sniperMinLevel" class="hidden sniper-lvl-input" min="1" max="10000" step="1" placeholder="Treino mín." aria-label="Nível mínimo de treino" />
+                <input type="number" id="sniperMaxLevel" class="hidden sniper-lvl-input" min="0" max="10000" step="1" placeholder="Treino máx." aria-label="Nível máximo de treino" />
                 <label class="pill-chk hidden" id="sniperOnlyShinyWrap"><input type="checkbox" id="sniperOnlyShiny" /> Só Shiny</label>
                 <select id="sniperCurrency" aria-label="Moeda">
                   <option value="gold">Gold</option>
@@ -1650,6 +1672,15 @@
       <button type="button" class="btn sm" id="jornadaPilotUnlink" disabled>Desvincular</button>
     </div>
   </dialog>
+  <dialog id="automationSettings" class="automation-settings" aria-labelledby="automationSettingsTitle">
+    <header class="automation-settings-head">
+      <h2 id="automationSettingsTitle">Configurações de automação</h2>
+      <select id="automationSettingsAccount" aria-label="Conta das automações"></select>
+      <form method="dialog"><button type="submit" class="btn sm" aria-label="Fechar configurações">Fechar</button></form>
+    </header>
+    <div id="automationSettingsBody" class="automation-settings-body"></div>
+  </dialog>
+  <script src="game-viewport.js"></script>
   <script src="renderer.js"></script>
   <script src="hub-ui.js"></script>
 </body>
