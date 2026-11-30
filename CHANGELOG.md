@@ -4,6 +4,13 @@ Uma linha por versão. Ao publicar, mova o conteúdo de "Unreleased" para a nova
 
 ## Unreleased
 
+## 1.0.26
+
+- **Top Catch** prioriza as hunts liberadas de menor nível no modo Mais rápido. Depois de capturar uma espécie nova na semana, mantém a próxima troca planejada mesmo ao passar pelo Centro Médico.
+- **Sniper do Mercado** ganhou filtros separados para nota decimal do Pokémon, potência, IV total e nível de treino.
+- **Leilão dos Banidos** permite definir um teto em Gemas por lote e dar lances automáticos com base no mínimo atual do jogo.
+- **Hub** alterna entre celular e PC conforme o espaço disponível. O zoom vale para ambos, e o modo celular ocupa a largura da coluna. O arraste salva a ordem das telas, a troca de conta dá prioridade ao jogo e as automações ficam em um modal no menu de três pontos.
+
 - **Avisos do Raid e do Showdown na hora certa**: o aviso de "Raid Gigantamax fechando" saía todo dia; agora só vem na segunda às 16h (BRT) e o Showdown só na quarta às 20h. Os próximos eventos mostram o dia ("Segunda", "Quarta") em vez de sempre "Hoje".
 - **Outros avisos desligáveis**: em Sons e alertas, o bloco "Outros avisos" liga ou desliga cada tipo: rotina (conexões, trocas), alertas de conta, avisos de live, evento fechando, depósito cheio, pity de shiny e ginásio perdido. As mensagens de rotina agora nascem desligadas no aviso flutuante (continuam na Atividade).
 - **Troca de /hunt com "Desligar"**: no card Hunt e objetivo, a linha "Troca automática de /hunt" tem Desligar, Só avisar e Trocar sozinho. Desligar também zera o objetivo de coleção, para nada mudar de hunt sozinho.
