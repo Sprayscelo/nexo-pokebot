@@ -17,6 +17,15 @@ test('poção otimizada: Pokémon de muito HP usa Ultimate, de pouco HP usa Smal
     assert.equal(pickOptimizedPotion(stateWith(300)).id, 200);
 });
 
+test('poção otimizada: Golden cura 50% do HP máximo e custa 2500', () => {
+    assert.equal(potionHealFor(70070, 10_000), 5000);
+    const gp = (hp) => pickOptimizedPotion(stateWith(hp, 0.3)).ranked.find((p) => p.id === 70070).goldPerHp;
+    assert.equal(gp(10_000), 2500 / 5000);
+    // limiar de 30%: a Golden só passa a Ultimate (0,5 gold/HP) acima de 10 mil de HP
+    assert.equal(pickOptimizedPotion(stateWith(9000, 0.3)).id, 204);
+    assert.equal(pickOptimizedPotion(stateWith(12_000, 0.3)).id, 70070);
+});
+
 test('poção otimizada: limiar em porcentagem (50) vale como 0,5 e sem Pokémon ativo não escolhe', () => {
     assert.equal(pickOptimizedPotion(stateWith(8000, 50)).id, 204);
     assert.equal(pickOptimizedPotion({ pokemons: [], automation: {} }), null);
@@ -52,7 +61,11 @@ test('poção otimizada: cura da Golden vem do servidor (healPct/healAmount) qua
 test('restock otimizado compra a poção escolhida e põe ela em 1º na fila do jogo', () => {
     const st = stateWith(8000);
     assert.equal(resolveRestockPotionId(st, { potionOptimize: true }), 204);
-    assert.equal(resolveRestockPotionId(st, { potionOptimize: false }), 200);
+    // Automático sem poção marcada também usa o cálculo (antes caía na Small)
+    assert.equal(resolveRestockPotionId(st, { potionOptimize: false }), 204);
+    // Poção fixa ou marcada continua mandando
+    assert.equal(resolveRestockPotionId(st, { potionOptimize: false, restockPotionId: 200 }), 200);
+    assert.equal(resolveRestockPotionId(st, { potionOptimize: false, preferredPotionIds: [201] }), 201);
     const tracker = {};
     const actions = evaluateHeadlessTick({ state: st, field: null, config: { potionOptimize: true, caidosEnabled: false, minGoldReserve: 0, targetPotions: 10, minPotions: 10, targetBalls: 0, targetRevives: 0 }, tracker, nowMs: 100_000 });
     const auto = actions.find((a) => a.t === 'auto.set');

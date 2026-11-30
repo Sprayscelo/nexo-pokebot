@@ -504,7 +504,7 @@ export function createHeadlessHuntGuideEvaluator(options = {}) {
         return normalizeNativeResult(raw, { activePk, metric, region, huntsBySlug });
     };
 
-    const evaluate = async ({ welcome, state, metric = 'xp', region = '' } = {}) => {
+    const evaluateMetric = async ({ welcome, state, metric = 'xp', region = '' } = {}) => {
         if (!welcome || !state) return null;
         const activePk = (state.pokemons || []).find((pk) => pk && String(pk.id) === String(state.activeId));
         if (!activePk?.id) return null;
@@ -549,6 +549,14 @@ export function createHeadlessHuntGuideEvaluator(options = {}) {
 
         inFlight.set(cacheKey, run);
         return run;
+    };
+
+    // "Otimizado" não existe no motor do /hunt: roda o ranking de XP (que já traz XP/h e Shiny/h de
+    // cada mapa) e recombina as duas colunas em applyOptimizedRanking.
+    const evaluate = async (args = {}) => {
+        if (args.metric !== OPTIMIZED_METRIC) return evaluateMetric(args);
+        const base = await evaluateMetric({ ...args, metric: 'xp' });
+        return base ? applyOptimizedRanking(base) : null;
     };
 
     const dispose = () => {
@@ -616,8 +624,52 @@ export async function readHuntGuideInPage(metric) {
     };
 }
 
+export const OPTIMIZED_METRIC = 'otimizado';
+
+/**
+ * Reordena um ranking de hunts pelo modo "otimizado": o melhor XP/h junto com a maior captura/h.
+ * Cada mapa recebe a média geométrica de (XP/h ÷ melhor XP/h) e (captura/h ÷ melhor captura/h), de 0 a 100.
+ * Mapa fraco em uma das duas pontas despenca, então só ganha quem é bom nas duas.
+ * A captura/h vem do Shiny/h do ranking (abates/h × chance de captura × constante igual em todos os mapas).
+ * Se nenhum mapa trouxer Shiny/h, o ranking cai para XP/h puro.
+ * @param {object} result Resultado do ranking de XP (com `ranked`: linhas com xpH, shinyH e unsafe).
+ * @returns {object|null} Mesmo formato, com `metric: 'otimizado'` e `value` em pontos (0 a 100).
+ */
+export function applyOptimizedRanking(result) {
+    const rows = Array.isArray(result?.ranked) ? result.ranked.filter((row) => row?.slug) : [];
+    if (rows.length === 0) return null;
+    const maxXp = Math.max(0, ...rows.map((row) => Number(row.xpH) || 0));
+    const maxCap = Math.max(0, ...rows.map((row) => Number(row.shinyH) || 0));
+    if (maxXp <= 0) return null;
+    const ranked = rows
+        .map((row) => {
+            const xpPct = ((Number(row.xpH) || 0) / maxXp) * 100;
+            const capPct = maxCap > 0 ? ((Number(row.shinyH) || 0) / maxCap) * 100 : 100;
+            return { ...row, value: Math.sqrt(xpPct * capPct), xpPct, capPct };
+        })
+        .sort((a, b) => (b.value - a.value) || (b.xpH - a.xpH) || (a.level - b.level));
+    const best = ranked.find((row) => !row.unsafe) || ranked[0];
+    if (!(best.value > 0)) return null;
+    return {
+        ...result,
+        slug: best.slug,
+        name: best.name,
+        level: best.level,
+        region: best.region,
+        value: best.value,
+        unsafe: best.unsafe,
+        metric: OPTIMIZED_METRIC,
+        best,
+        ranked,
+    };
+}
+
 export function describeHuntGuide(result, metric) {
     const number = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 2 });
+    if (metric === OPTIMIZED_METRIC) {
+        const best = result.best || result;
+        return `${result.name} · Nv ${result.level} · otimizado ${Math.round(result.value)} pts (${number.format(Number(best.xpH) || 0)} XP/h, captura em ${Math.round(Number(best.capPct) || 0)}% do melhor)`;
+    }
     const rate = metric === 'shiny'
         ? `1 shiny a cada ${number.format(1 / result.value)} h (estimativa)`
         : `${number.format(result.value)} ${metric === 'xp' ? 'XP/h' : 'ouro/h'}`;

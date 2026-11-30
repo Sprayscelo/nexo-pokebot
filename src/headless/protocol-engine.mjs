@@ -71,13 +71,15 @@ export const DEFAULT_ITEM_PRICES = Object.freeze({
 
 // Cura de cada poção (HP fixo), conforme /assets/items.json do jogo.
 export const POTION_HEAL = Object.freeze({ 200: 60, 201: 150, 202: 400, 203: 1000, 204: 3000 });
+// A Golden Potion cura 50% do HP máximo (confirmado pelo usuário) e custa 2500.
+export const GOLDEN_HEAL_PCT = 0.5;
 export const POTION_NAMES = Object.freeze({ 200: 'Small Potion', 201: 'Great Potion', 202: 'Ultra Potion', 203: 'Hyper Potion', 204: 'Ultimate Potion', 70070: 'Golden Potion' });
 
 /**
  * Guarda a cura de cada poção vinda do jogo (itensNossos / itensCompraveis do welcome).
  * O jogo informa `healAmount` (HP fixo) ou `healPct` (fração do HP máximo, 1 = cura total).
- * A Golden Potion não está no items.json público; quando o servidor não manda o dado, usa-se o
- * pressuposto de cura total (ver potionHealFor).
+ * A Golden Potion não está no items.json público; quando o servidor não manda o dado, usa-se
+ * a cura de 50% do HP máximo (ver potionHealFor).
  * @param {Array<object>|object} source Lista ou mapa de itens do welcome.
  * @param {object} target Mapa destino { [id]: { amount?: number, pct?: number } }.
  * @returns {void}
@@ -98,7 +100,7 @@ export function ingestItemHeal(source, target) {
 
 /**
  * HP que a poção cura num Pokémon com `maxHp`. Prioriza o dado do servidor, depois a tabela fixa;
- * a Golden Potion, sem dado, é tratada como cura total (pressuposto, não confirmado pelo jogo).
+ * a Golden Potion, sem dado, cura 50% do HP máximo (GOLDEN_HEAL_PCT).
  * @param {number} id ID da poção.
  * @param {number} maxHp HP máximo do Pokémon ativo.
  * @param {object} [catalog] Catálogo com itemHeal.
@@ -109,7 +111,7 @@ export function potionHealFor(id, maxHp, catalog = {}) {
     if (info?.pct > 0) return info.pct * maxHp;
     if (info?.amount > 0) return info.amount;
     if (POTION_HEAL[id] > 0) return POTION_HEAL[id];
-    if (id === ITEM_IDS.GOLDEN_POTION) return maxHp;
+    if (id === ITEM_IDS.GOLDEN_POTION) return GOLDEN_HEAL_PCT * maxHp;
     return 0;
 }
 
@@ -140,6 +142,19 @@ export function pickOptimizedPotion(state, catalog = {}) {
     ranked.sort((a, b) => (Number(b.keepsUp) - Number(a.keepsUp)) || (a.goldPerHp - b.goldPerHp) || (b.useful - a.useful));
     const best = ranked[0];
     return { id: best.id, name: best.name, useful: best.useful, goldPerHp: best.goldPerHp, maxHp, ranked };
+}
+
+/**
+ * A restock "mais econômica" vale para qualquer escolha automática de poção: o modo ligado na config ou
+ * o "Automático" sem poção marcada nem fixa (antes esse caso caía na Small mesmo com Pokémon de milhares de HP).
+ * @param {object} [config] Configuração headless.
+ * @returns {boolean} Se a poção deve ser escolhida pelo cálculo de gold por HP.
+ */
+export function shouldOptimizePotion(config = null) {
+    if (config?.potionOptimize) return true;
+    const explicit = Number(config?.restockPotionId || 0);
+    if (BUYABLE_POTION_IDS.includes(explicit)) return false;
+    return normalizePotionIds(config?.preferredPotionIds).length === 0;
 }
 
 const PVP_RETRY_MS = 15_000;
@@ -890,7 +905,7 @@ export function normalizePotionIds(raw) {
  * @returns {number} ID da pocao compravel (200..204 ou 70070, a Golden).
  */
 export function resolveRestockPotionId(state = null, config = null, catalog = null) {
-    if (config?.potionOptimize) {
+    if (shouldOptimizePotion(config)) {
         const best = pickOptimizedPotion(state, catalog || {});
         if (best) return best.id;
     }
@@ -954,7 +969,7 @@ export function evaluateHeadlessTick({
         : [];
     let preferredPotionIds = normalizePotionIds(config.preferredPotionIds);
     tracker.potionChoice = null;
-    if (config.potionOptimize) {
+    if (shouldOptimizePotion(config)) {
         const best = pickOptimizedPotion(state, catalog);
         if (best) {
             tracker.potionChoice = best;
@@ -2133,7 +2148,8 @@ export function selectObjectiveHunt({
         }
     }
     const hasRank = rankMap.size > 0;
-    const metricKey = focus === 'ouro' ? 'goldH' : (focus === 'shiny' ? 'shinyH' : 'xpH');
+    // No modo 'otimizado' a coluna `value` das linhas já é a pontuação combinada de XP e captura.
+    const metricKey = focus === 'ouro' ? 'goldH' : (focus === 'shiny' ? 'shinyH' : (focus === 'otimizado' ? 'value' : 'xpH'));
     const bestiarySource = bestiaryMap ?? bestiaryCounts ?? null;
     const useEasyStage = mode === 'topcatch' && preferEasyStage !== false && speciesCatalog != null;
     const hasParentSet = useEasyStage ? buildCatalogParentSet(speciesCatalog) : new Set();

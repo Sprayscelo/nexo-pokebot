@@ -942,7 +942,7 @@ namespace PokeBotDesktop
         private DarkComboBox _cmbGuideMode;
         private DarkComboBox _cmbGuideMetric;
         private static readonly string[] GuideModes = { "off", "notify", "auto" };
-        private static readonly string[] GuideMetrics = { "xp", "ouro", "shiny" };
+        private static readonly string[] GuideMetrics = { "xp", "ouro", "shiny", "otimizado" };
         private DarkStepper _numTargetBalls;
         private DarkStepper _numTargetPotions;
         private DarkStepper _numTargetRevives;
@@ -1305,7 +1305,7 @@ namespace PokeBotDesktop
             _cmbGuideMode = new DarkComboBox();
             _cmbGuideMode.Items.AddRange(new object[] { "Desligado", "Avisar", "Trocar automaticamente" });
             _cmbGuideMetric = new DarkComboBox();
-            _cmbGuideMetric.Items.AddRange(new object[] { "XP/h", "Ouro/h", "Shiny/h" });
+            _cmbGuideMetric.Items.AddRange(new object[] { "XP/h", "Ouro/h", "Shiny/h", "Otimizado" });
             _settingsCard.Controls.AddRange(new Control[] { _cmbGuideMode, _cmbGuideMetric });
 
             _btnLoginTwitch = new PillButton { Text = "Conectar Twitch" };

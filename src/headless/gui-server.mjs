@@ -140,7 +140,7 @@ import {
     selectChannelsToWatch,
     getPlatformRateLimit,
 } from '../modules/live-rewards.js';
-import { createHeadlessHuntGuideEvaluator, describeHuntGuide, readHuntGuideInPage } from './hunt-guide.mjs';
+import { createHeadlessHuntGuideEvaluator, describeHuntGuide, readHuntGuideInPage, applyOptimizedRanking, OPTIMIZED_METRIC } from './hunt-guide.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..', '..');
@@ -550,9 +550,9 @@ function buildConfig(prefs = {}, saved = {}, overrides = {}, isolatedAccount = f
 function normalizeConfigPatch(current, patch = {}) {
     const next = { ...current };
     if (['off', 'notify', 'auto'].includes(patch.huntGuideMode)) next.huntGuideMode = patch.huntGuideMode;
-    if (['xp', 'ouro', 'shiny'].includes(patch.huntGuideMetric)) next.huntGuideMetric = patch.huntGuideMetric;
+    if (['xp', 'ouro', 'shiny', 'otimizado'].includes(patch.huntGuideMetric)) next.huntGuideMetric = patch.huntGuideMetric;
     if (['off', 'pokedex', 'topcatch', 'bestiary', 'team-pvp'].includes(patch.farmObjective)) next.farmObjective = patch.farmObjective;
-    if (['xp', 'ouro', 'shiny', 'fast'].includes(patch.farmObjectiveFocus)) next.farmObjectiveFocus = patch.farmObjectiveFocus;
+    if (['xp', 'ouro', 'shiny', 'otimizado', 'fast'].includes(patch.farmObjectiveFocus)) next.farmObjectiveFocus = patch.farmObjectiveFocus;
     if (patch.caidosEnabled !== undefined) next.caidosEnabled = Boolean(patch.caidosEnabled);
     if (typeof patch.preferredBall === 'string' && ['auto', 'poke', 'great', 'super', 'ultra', 'beast'].includes(patch.preferredBall)) {
         next.preferredBall = patch.preferredBall;
@@ -4141,6 +4141,7 @@ export function createHeadlessController(options = {}) {
     const formatObjectiveRate = (value, focus) => {
         if (!Number.isFinite(value) || value <= 0) return '';
         const fmt = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 2 });
+        if (focus === OPTIMIZED_METRIC) return `${Math.round(value)} pts (XP + captura)`;
         if (focus === 'shiny') return `1 shiny / ${fmt.format(1 / value)} h`;
         return `${fmt.format(value)} ${focus === 'ouro' ? 'ouro/h' : 'XP/h'}`;
     };
@@ -4322,7 +4323,7 @@ export function createHeadlessController(options = {}) {
             preferEasyStage: config.topCatchPreferEasyStage !== false,
         });
         const modeLabel = mode === 'pokedex' ? 'Pokédex' : (mode === 'bestiary' ? 'Bestiário' : 'Top Catch');
-        const focusLabel = { xp: 'XP/h', ouro: 'Ouro/h', shiny: 'Shiny/h', fast: 'Mais rápido' }[focus] || 'XP/h';
+        const focusLabel = { xp: 'XP/h', ouro: 'Ouro/h', shiny: 'Shiny/h', otimizado: 'Otimizado', fast: 'Mais rápido' }[focus] || 'XP/h';
 
         if (decision.completed) {
             objectiveTargetSlug = null;
@@ -4410,8 +4411,9 @@ export function createHeadlessController(options = {}) {
 
         const runEval = async () => {
             if (canUseBridge) {
-                const fromPage = await bridge.readHuntGuide(metric).catch(() => null);
-                if (fromPage) return fromPage;
+                // A função que roda dentro da página não enxerga este módulo: pede o ranking de XP e recombina aqui.
+                const fromPage = await bridge.readHuntGuide(metric === OPTIMIZED_METRIC ? 'xp' : metric).catch(() => null);
+                if (fromPage) return metric === OPTIMIZED_METRIC ? applyOptimizedRanking(fromPage) : fromPage;
             }
             if (canUseHeadless) {
                 return headlessHuntGuide.evaluate({ welcome: lastWelcome, state: merger.getState(), metric });
@@ -6462,8 +6464,15 @@ export function createHeadlessController(options = {}) {
                 huntGuideStatus = null;
                 huntGuideTarget = null;
                 huntGuideSwapAt = null;
-                if (config.huntGuideMode !== 'auto' && config.farmObjective === 'off') {
-                    cancelPendingHunt();
+            }
+            // Desligar o /hunt e a coleção tem que valer na hora: sem isto uma troca agendada por
+            // coleção (Pokédex/Top Catch) continuava disparando mesmo com tudo desligado.
+            if (config.huntGuideMode !== 'auto' && config.farmObjective === 'off') {
+                cancelPendingHunt();
+                huntGuideTarget = null;
+                if (config.huntGuideMode === 'off') {
+                    huntGuideRanking = null;
+                    huntGuideStatus = null;
                 }
             }
             if (objectiveChanged) {
