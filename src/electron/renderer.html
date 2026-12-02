@@ -1683,7 +1683,7 @@
               <code class="mobile-pin-code" id="mobilePinVal">------</code>
             </div>
             <div>
-              <span class="mobile-lbl">Link direto do QR</span>
+              <span class="mobile-lbl">Link do QR (Instalador + Controle Remoto)</span>
               <div class="mobile-copy-row">
                 <code class="mobile-url-code" id="mobilePairUrlVal"></code>
                 <button type="button" class="btn sm" id="btnCopyMobileUrl">Copiar</button>
@@ -1696,20 +1696,20 @@
                 <button type="button" class="btn sm" id="btnCopyLanUrl">Copiar</button>
               </div>
             </div>
-            <p class="mobile-pair-note">No Android: escaneie ou cole esse link na aba Sync / PC para puxar as sessões das 4 contas sem precisar logar de novo.</p>
+            <p class="mobile-pair-note">Aponte a câmera do celular para escolher entre <b>Instalação automática no Android</b> (baixa direto do PC e puxa as 4 sessões) ou <b>Controle Remoto</b>.</p>
           </div>
         </div>
 
         <div class="mobile-acc-grid" id="mobileAccSummary"></div>
 
         <div class="mobile-termux-guide">
-          <h4>Guia rápido Android (Termux sem depender do PC)</h4>
-          <p class="mobile-guide-desc">1. Instale o Termux (F-Droid) e execute o comando abaixo para instalar o Nexo PokeBot:</p>
+          <h4>Android em 1 passo (sem depender do GitHub)</h4>
+          <p class="mobile-guide-desc" id="termuxGuideLead">Ligue o servidor acima, instale o Termux (F-Droid) no celular e cole o comando direto da sua rede Wi-Fi:</p>
           <div class="termux-cmd-box">
-            <code id="termuxInstallCmd">pkg update -y &amp;&amp; pkg install -y nodejs-lts git &amp;&amp; curl -fsSL https://raw.githubusercontent.com/felipegakkeku/nexo-pokebot/main/scripts/termux-install.sh | bash</code>
+            <code id="termuxInstallCmd">curl -fsSL https://raw.githubusercontent.com/felipegakkeku/nexo-pokebot/main/scripts/termux-install.sh | bash</code>
             <button type="button" class="btn sm" id="btnCopyTermuxCmd">Copiar</button>
           </div>
-          <p class="mobile-guide-desc">2. Depois da instalação, rode <code>nexo</code> no Termux e abra <code>http://127.0.0.1:17899</code> no Chrome Android.</p>
+          <p class="mobile-guide-desc">Depois de instalado uma vez, sempre que quiser rodar no celular digite apenas <code>nexo</code> no Termux e abra <code>http://127.0.0.1:17899</code> no Chrome.</p>
         </div>
 
         <details class="mobile-offline-details">

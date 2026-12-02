@@ -1,17 +1,19 @@
 // Testes unitarios e de integracao para qr-svg, mobile-sync e mobile-daemon.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { generateQrMatrix, renderQrSvg } from '../src/headless/qr-svg.mjs';
 import {
+    buildHeadlessTarGz,
     createMobileSyncServer,
     exportSyncBundle,
     importSyncBundle,
     listLanIpv4Addresses,
 } from '../src/headless/mobile-sync.mjs';
-import { parseMobileDaemonArgs } from '../src/headless/mobile-daemon.mjs';
+import { parseMobileDaemonArgs, pullFromSavedPeerOnBoot } from '../src/headless/mobile-daemon.mjs';
 
 function createMockController(accountId, {
     nick = null,
@@ -498,6 +500,187 @@ test('parseMobileDaemonArgs interpreta flags CLI corretamente', () => {
     assert.equal(defaults.explicitPort, false);
     assert.equal(defaults.host, '0.0.0.0');
     assert.equal(defaults.dataDir, null);
+    assert.equal(defaults.pullOnBoot, false);
+    assert.equal(defaults.pausePcOnPull, true);
+
+    const pullFlags = parseMobileDaemonArgs(['--pull-on-boot', '--no-pause-pc'], {});
+    assert.equal(pullFlags.pullOnBoot, true);
+    assert.equal(pullFlags.pausePcOnPull, false);
+});
+
+function parseTarEntries(tarBuf) {
+    const entries = [];
+    let offset = 0;
+    while (offset + 512 <= tarBuf.length) {
+        const hdr = tarBuf.subarray(offset, offset + 512);
+        if (hdr.every((b) => b === 0)) break;
+        const rawName = hdr.subarray(0, 100).toString('utf8');
+        const name = rawName.split('\0')[0];
+        const sizeOctal = hdr.subarray(124, 136).toString('utf8').split('\0')[0].trim();
+        const size = parseInt(sizeOctal || '0', 8) || 0;
+        const dataStart = offset + 512;
+        const data = tarBuf.subarray(dataStart, dataStart + size);
+        entries.push({ name, size, data });
+        const padded = Math.ceil(size / 512) * 512;
+        offset = dataStart + padded;
+    }
+    return entries;
+}
+
+test('buildHeadlessTarGz empacota apenas runtime leve sem dados pessoais ou Electron', () => {
+    const tgz = buildHeadlessTarGz();
+    assert.ok(Buffer.isBuffer(tgz) && tgz.length > 1024);
+
+    const tarBuf = gunzipSync(tgz);
+    const entries = parseTarEntries(tarBuf);
+    const names = entries.map((e) => e.name);
+
+    assert.ok(names.includes('nexo-pokebot/package.json'));
+    assert.ok(names.includes('nexo-pokebot/src/headless/mobile-daemon.mjs'));
+    assert.ok(names.includes('nexo-pokebot/scripts/termux-start.sh'));
+    assert.ok(names.some((n) => n.startsWith('nexo-pokebot/src/modules/')));
+
+    for (const name of names) {
+        assert.equal(name.includes('.pokebot-'), false, `Dado pessoal vazou no tar: ${name}`);
+        assert.equal(name.includes('electron'), false, `Electron vazou no tar: ${name}`);
+        assert.equal(name.includes('.git'), false, `.git vazou no tar: ${name}`);
+    }
+
+    const startSh = entries.find((e) => e.name === 'nexo-pokebot/scripts/termux-start.sh');
+    assert.equal(startSh.data.toString('utf8').includes('\r\n'), false);
+});
+
+test('endpoints LAN /celular, /s/:code e /api/setup/bundle.tar.gz validam codigo, token e rate-limit', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'nexo-setup-test-'));
+    const server = await createMobileSyncServer({
+        role: 'pc',
+        host: '127.0.0.1',
+        port: 0,
+        dataRoot: tempDir,
+        getControllers: new Map([[1, createMockController(1)]]),
+    });
+
+    try {
+        const pairing = server.getPairingInfo();
+        const base = pairing.localUrl;
+        assert.ok(pairing.setupCode);
+        assert.ok(pairing.setupUrl.endsWith(`/celular?code=${pairing.setupCode}`));
+        assert.ok(pairing.setupCommand.includes(`/s/${pairing.setupCode} | bash`));
+        assert.ok(pairing.qrSvg.startsWith('<svg'));
+
+        const validPage = await fetch(`${base}/celular?code=${pairing.setupCode}`);
+        assert.equal(validPage.status, 200);
+        const validHtml = await validPage.text();
+        assert.ok(validHtml.includes(`/s/${pairing.setupCode} | bash`));
+        assert.ok(validHtml.includes(`/?pair=${pairing.pairCode}`));
+
+        const noCodePage = await fetch(`${base}/celular`);
+        assert.equal(noCodePage.status, 200);
+        const noCodeHtml = await noCodePage.text();
+        assert.ok(noCodeHtml.includes('Codigo expirado ou ausente'));
+        assert.equal(noCodeHtml.includes(`/s/${pairing.setupCode}`), false);
+
+        const wrongCodePage = await fetch(`${base}/celular?code=errado123`);
+        assert.equal(wrongCodePage.status, 200);
+        assert.ok((await wrongCodePage.text()).includes('Codigo expirado ou ausente'));
+
+        const unauthBundle = await fetch(`${base}/api/setup/bundle.tar.gz`);
+        assert.equal(unauthBundle.status, 401);
+
+        const scriptResp = await fetch(`${base}/s/${pairing.setupCode}`);
+        assert.equal(scriptResp.status, 200);
+        const scriptText = await scriptResp.text();
+        assert.ok(scriptText.includes('/api/setup/bundle.tar.gz'));
+        assert.ok(scriptText.includes('--pull-on-boot'));
+
+        const tokenMatch = scriptText.match(/NEXO_TOKEN='([a-f0-9]+)'/);
+        assert.ok(tokenMatch && tokenMatch[1], 'Token Bearer emitido no script Termux');
+
+        const authBundle = await fetch(`${base}/api/setup/bundle.tar.gz`, {
+            headers: { Authorization: `Bearer ${tokenMatch[1]}` },
+        });
+        assert.equal(authBundle.status, 200);
+        assert.equal(authBundle.headers.get('content-type'), 'application/gzip');
+        const gzBuf = Buffer.from(await authBundle.arrayBuffer());
+        const tarEntries = parseTarEntries(gunzipSync(gzBuf));
+        assert.ok(tarEntries.some((e) => e.name === 'nexo-pokebot/package.json'));
+
+        for (let i = 0; i < 5; i++) {
+            const bad = await fetch(`${base}/s/codigo-errado`);
+            assert.equal(bad.status, 401);
+        }
+        const locked = await fetch(`${base}/s/${pairing.setupCode}`);
+        assert.equal(locked.status, 429);
+    } finally {
+        await server.close();
+        rmSync(tempDir, { recursive: true, force: true });
+    }
+});
+
+test('pullFromSavedPeerOnBoot puxa sessoes e pausa controlador no PC pareado', async () => {
+    const pcTemp = mkdtempSync(join(tmpdir(), 'nexo-pc-peer-'));
+    const mobileTemp = mkdtempSync(join(tmpdir(), 'nexo-mob-peer-'));
+    const events = [];
+    const pcCtrl = createMockController(1, {
+        nick: 'AshKetchum',
+        token: 'tok-pc-99',
+        twitchToken: 'tw-tok',
+        status: 'connected',
+        config: { targetBalls: 99, targetHuntSlug: 'kanto-1' },
+        events,
+        label: 'pc1',
+    });
+    const mobileCtrl = createMockController(1, { status: 'paused', events, label: 'mob1' });
+
+    const pcServer = await createMobileSyncServer({
+        role: 'pc',
+        host: '127.0.0.1',
+        port: 0,
+        dataRoot: pcTemp,
+        getControllers: new Map([[1, pcCtrl]]),
+    });
+
+    try {
+        const pairing = pcServer.getPairingInfo();
+        const pairResp = await fetch(`${pairing.localUrl}/api/pair`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin: pairing.pin, label: 'android-boot-test' }),
+        });
+        assert.equal(pairResp.status, 200);
+        const pairData = await pairResp.json();
+        assert.ok(pairData.token);
+
+        mkdirSync(mobileTemp, { recursive: true });
+        writeFileSync(
+            join(mobileTemp, '.pokebot-mobile-peer.json'),
+            JSON.stringify({ url: pairing.localUrl, token: pairData.token, deviceName: 'PC-Test' }),
+            'utf8',
+        );
+
+        const mobileMap = new Map([[1, mobileCtrl]]);
+        const result = await pullFromSavedPeerOnBoot({
+            controllersMap: mobileMap,
+            dataRoot: mobileTemp,
+            pausePc: true,
+        });
+
+        assert.equal(result.ok, true);
+        assert.deepEqual(result.imported, [1]);
+        assert.equal(pcCtrl.getSnapshot().status, 'paused');
+        assert.ok(events.includes('pc1:pause'));
+        assert.equal(mobileCtrl.getRawSession()?.nick, 'AshKetchum');
+        assert.equal(mobileCtrl.getRawSession()?.token, 'tok-pc-99');
+        assert.equal(mobileCtrl.getLiveCredentials().twitchToken, 'tw-tok');
+        assert.equal(mobileCtrl.getSnapshot().config.targetBalls, 99);
+        assert.deepEqual(result.started, [1]);
+        assert.ok(events.includes('mob1:reconnect'));
+        assert.equal(mobileCtrl.getSnapshot().status, 'connected');
+    } finally {
+        await pcServer.close();
+        rmSync(pcTemp, { recursive: true, force: true });
+        rmSync(mobileTemp, { recursive: true, force: true });
+    }
 });
 
 test('arquivos novos nao contem travessao (em-dash U+2014)', () => {
@@ -509,6 +692,8 @@ test('arquivos novos nao contem travessao (em-dash U+2014)', () => {
         'scripts/termux-start.sh',
         'docs/CELULAR-ANDROID.md',
         'tests/mobile-sync.test.mjs',
+        'src/electron/renderer.html',
+        'src/electron/renderer.js',
     ];
     for (const rel of files) {
         const content = readFileSync(rel, 'utf8');

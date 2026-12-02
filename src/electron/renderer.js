@@ -5624,8 +5624,26 @@ function renderMobileSyncModal(state = mobileSyncState) {
     }
 
     setText($('mobilePinVal'), running ? (state?.pin || '------') : '------');
-    setText($('mobilePairUrlVal'), running ? (state?.pairUrl || '') : '');
+    setText($('mobilePairUrlVal'), running ? (state?.setupUrl || state?.pairUrl || '') : '');
     setText($('mobileLanUrlVal'), running ? (state?.lanUrl || state?.lanUrls?.[0] || state?.localUrl || '') : '');
+    const termuxCmdEl = $('termuxInstallCmd');
+    const termuxLeadEl = $('termuxGuideLead');
+    if (termuxCmdEl) {
+        setText(
+            termuxCmdEl,
+            running && state?.setupCommand
+                ? state.setupCommand
+                : 'pkg update -y && pkg install -y nodejs-lts git && curl -fsSL https://raw.githubusercontent.com/felipegakkeku/nexo-pokebot/main/scripts/termux-install.sh | bash'
+        );
+    }
+    if (termuxLeadEl) {
+        setText(
+            termuxLeadEl,
+            running && state?.setupCommand
+                ? 'Instale o Termux (F-Droid), cole este comando curto (baixa direto do seu PC, ja pareia e puxa as 4 sessoes):'
+                : 'Ligue o servidor acima para liberar a instalacao direta pela rede Wi-Fi (ou use o comando via GitHub):'
+        );
+    }
 
     const summaryEl = $('mobileAccSummary');
     if (summaryEl) {

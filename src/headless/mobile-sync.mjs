@@ -1,10 +1,11 @@
-// Camada de sincronizacao LAN/Local, autenticacao por QR/PIN e passagem de turno PC <-> Celular.
+// Camada de sincronizacao LAN/Local, instalacao direta no Android, autenticacao QR/PIN e handoff PC <-> Celular.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { hostname, networkInterfaces } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { renderQrSvg } from './qr-svg.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -13,6 +14,7 @@ const MOBILE_HUB_HTML_PATH = join(HERE, 'mobile-hub.html');
 const ICON_PNG_PATH = join(REPO_ROOT, 'assets', 'nexo-pokebot-icon.png');
 const PEER_FILENAME = '.pokebot-mobile-peer.json';
 const PAIR_CODE_TTL_MS = 5 * 60_000;
+const SETUP_CODE_TTL_MS = 10 * 60_000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_ATTEMPTS = 5;
 const RATE_LIMIT_LOCK_MS = 60_000;
@@ -247,8 +249,264 @@ function generatePairCode() {
     return randomBytes(12).toString('hex');
 }
 
+function generateSetupCode() {
+    return randomBytes(5).toString('hex');
+}
+
 function generateBearerToken() {
     return randomBytes(24).toString('hex');
+}
+
+function resolveRequestOrigin(req, fallbackUrl) {
+    const rawHost = String(req?.headers?.host || '').trim();
+    if (/^[a-zA-Z0-9._-]+(:\d{1,5})?$/.test(rawHost)) {
+        return `http://${rawHost}`;
+    }
+    return fallbackUrl;
+}
+
+function createTarHeader(entryPath, size, mtimeMs, isShell) {
+    const hdr = Buffer.alloc(512, 0);
+    const writeStr = (off, str, len) => {
+        const buf = Buffer.from(String(str), 'utf8');
+        buf.copy(hdr, off, 0, Math.min(len, buf.length));
+    };
+    const safeName = entryPath.replace(/\\/g, '/').slice(0, 99);
+    writeStr(0, safeName, 100);
+    writeStr(100, isShell ? '0000755\0' : '0000644\0', 8);
+    writeStr(108, '0000000\0', 8);
+    writeStr(116, '0000000\0', 8);
+    writeStr(124, `${size.toString(8).padStart(11, '0')}\0`, 12);
+    const sec = Math.max(0, Math.floor((Number(mtimeMs) || Date.now()) / 1000));
+    writeStr(136, `${sec.toString(8).padStart(11, '0')}\0`, 12);
+    writeStr(148, '        ', 8);
+    hdr[156] = 0x30; // '0' regular file
+    writeStr(257, 'ustar\0', 6);
+    writeStr(263, '00', 2);
+
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += hdr[i];
+    writeStr(148, `${sum.toString(8).padStart(6, '0')}\0 `, 8);
+    return hdr;
+}
+
+function collectRuntimeFiles(dirPath, rootDir, out) {
+    if (!existsSync(dirPath)) return;
+    for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
+        if (entry.name.startsWith('.pokebot-') || entry.name === 'node_modules' || entry.name === '.git') continue;
+        const full = join(dirPath, entry.name);
+        if (entry.isDirectory()) {
+            collectRuntimeFiles(full, rootDir, out);
+        } else if (entry.isFile()) {
+            out.push({
+                full,
+                rel: relative(rootDir, full).replace(/\\/g, '/'),
+            });
+        }
+    }
+}
+
+/**
+ * Empacota em .tar.gz apenas os arquivos leves do runtime Android (zero dados pessoais ou Electron).
+ * @param {string} [rootDir=REPO_ROOT] Raiz do repositorio.
+ * @returns {Buffer} Arquivo .tar.gz pronto para download via LAN e extracao no Termux.
+ */
+export function buildHeadlessTarGz(rootDir = REPO_ROOT) {
+    const files = [];
+    for (const fixedRel of ['package.json', 'assets/nexo-pokebot-icon.png', 'scripts/termux-start.sh']) {
+        const full = join(rootDir, fixedRel);
+        if (existsSync(full)) {
+            files.push({ full, rel: fixedRel });
+        }
+    }
+    collectRuntimeFiles(join(rootDir, 'src', 'headless'), rootDir, files);
+    collectRuntimeFiles(join(rootDir, 'src', 'modules'), rootDir, files);
+
+    const chunks = [];
+    for (const item of files) {
+        let data = readFileSync(item.full);
+        const isShell = item.rel.endsWith('.sh');
+        if (isShell) {
+            data = Buffer.from(data.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
+        }
+        const st = statSync(item.full);
+        chunks.push(createTarHeader(`nexo-pokebot/${item.rel}`, data.length, st.mtimeMs, isShell));
+        chunks.push(data);
+        const rem = data.length % 512;
+        if (rem !== 0) {
+            chunks.push(Buffer.alloc(512 - rem, 0));
+        }
+    }
+    chunks.push(Buffer.alloc(1024, 0));
+    return gzipSync(Buffer.concat(chunks), { level: 6 });
+}
+
+function escapeLandingHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function buildMobileLandingHtml({ valid, origin, setupCode, pairCode, deviceName }) {
+    const installCmd = valid ? `curl -s ${origin}/s/${setupCode} | bash` : '';
+    const remoteHref = valid ? `/?pair=${encodeURIComponent(pairCode)}` : '/';
+    const safeCmdAttr = escapeLandingHtml(installCmd);
+    const safeCmdJson = JSON.stringify(installCmd);
+    const safeDev = escapeLandingHtml(deviceName || 'PC');
+
+    return `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0c10" />
+  <title>Nexo PokeBot - Celular</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b0c10;--card:#131823;--line:#243044;--txt:#e6edf3;--muted:#93a4bd;--pri:#0ea5e9;--ok:#10b981;}
+    *{box-sizing:border-box}
+    body{margin:0;padding:18px 16px 32px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt);line-height:1.45}
+    .wrap{max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+    .head{display:flex;align-items:center;gap:12px}
+    .head img{width:42px;height:42px;border-radius:10px}
+    .head h1{margin:0;font-size:1.15rem}
+    .head p{margin:2px 0 0;font-size:.82rem;color:var(--muted)}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px}
+    .card h2{margin:0;font-size:1rem}
+    .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.72rem;font-weight:700;background:rgba(16,185,129,.16);color:var(--ok);width:fit-content}
+    .cmd{display:block;width:100%;padding:12px;border-radius:10px;background:#080a0f;border:1px solid var(--line);color:#7dd3fc;font-family:ui-monospace,monospace;font-size:.82rem;word-break:break-all;user-select:all}
+    .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;padding:12px 16px;border:0;border-radius:11px;font-size:.95rem;font-weight:700;text-decoration:none;cursor:pointer}
+    .btn-pri{background:var(--pri);color:#04121d}
+    .btn-ok{background:var(--ok);color:#031911}
+    .btn-sec{background:#1c2536;color:var(--txt);border:1px solid var(--line)}
+    .hint{margin:0;font-size:.83rem;color:var(--muted)}
+    .status{font-size:.82rem;color:var(--ok);min-height:1.1em}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head">
+      <img src="/icon.png" alt="Nexo PokeBot" />
+      <div>
+        <h1>Nexo PokeBot Mobile</h1>
+        <p>Conectado ao PC: ${safeDev}</p>
+      </div>
+    </div>
+    ${valid ? `
+    <div class="card">
+      <span class="badge">RECOMENDADO: SEM DEPENDER DO PC</span>
+      <h2>1. Instalar e rodar direto no Android</h2>
+      <p class="hint">Baixa os arquivos direto deste PC (sem GitHub), pareia automaticamente e ja puxa suas 4 contas sem pedir PIN.</p>
+      <a class="btn btn-sec" href="https://f-droid.org/pt_BR/packages/com.termux/" target="_blank" rel="noopener">Passo 1: Baixar Termux (F-Droid)</a>
+      <code class="cmd" id="cmdBox">${safeCmdAttr}</code>
+      <button type="button" class="btn btn-pri" id="btnCopyCmd">Passo 2: Copiar comando automatico</button>
+      <div class="status" id="copyStatus"></div>
+      <p class="hint">Depois abra o Termux, segure na tela -&gt; <b>Paste</b> e aperte Enter. Na proxima vez e so digitar <code>nexo</code>.</p>
+    </div>
+    <div class="card">
+      <h2>2. So controlar o PC por aqui agora</h2>
+      <p class="hint">Abre o painel ja logado neste navegador enquanto o farm continua rodando no PC.</p>
+      <a class="btn btn-ok" href="${remoteHref}">Abrir Painel do PC agora</a>
+    </div>` : `
+    <div class="card">
+      <h2>Codigo expirado ou ausente</h2>
+      <p class="hint">No Hub do PC, clique em <b>Celular</b> -&gt; <b>Ligar servidor Celular</b> e aponte a camera para o QR Code novamente, ou entre com o PIN de 6 digitos abaixo.</p>
+      <a class="btn btn-pri" href="/">Ir para tela de PIN</a>
+    </div>`}
+  </div>
+  <script>
+    var btn = document.getElementById('btnCopyCmd');
+    if (btn) {
+      btn.addEventListener('click', function () {
+        var text = ${safeCmdJson};
+        var st = document.getElementById('copyStatus');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            if (st) st.textContent = 'Copiado! Agora abra o Termux, cole e aperte Enter.';
+          }).catch(function () {
+            if (st) st.textContent = 'Segure o texto azul acima e toque em Copiar.';
+          });
+        } else if (st) {
+          st.textContent = 'Segure o texto azul acima e toque em Copiar.';
+        }
+      });
+    }
+  </script>
+</body>
+</html>`;
+}
+
+function buildTermuxLanInstallScript({ origin, token, deviceName }) {
+    const safeOrigin = String(origin || '').replace(/\/+$/, '');
+    const peerObj = JSON.stringify({
+        url: safeOrigin,
+        token: String(token || ''),
+        deviceName: String(deviceName || 'PC'),
+        pairedAt: Date.now(),
+    });
+    const peerB64 = Buffer.from(peerObj, 'utf8').toString('base64');
+
+    return [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        '',
+        `PC_URL='${safeOrigin}'`,
+        `NEXO_TOKEN='${token}'`,
+        'INSTALL_DIR="$HOME/nexo-pokebot"',
+        'TMP_TGZ="$(mktemp)"',
+        'cleanup_tmp() { rm -f "$TMP_TGZ"; }',
+        'trap cleanup_tmp EXIT',
+        '',
+        'echo "[Nexo PokeBot] Preparando ambiente no Android..."',
+        'if command -v pkg >/dev/null 2>&1; then',
+        '  NEED_PKG=0',
+        '  if ! command -v node >/dev/null 2>&1; then',
+        '    NEED_PKG=1',
+        '  else',
+        '    NODE_MAJ="$(node -p "process.versions.node.split(\'.\')[0]" 2>/dev/null || echo 0)"',
+        '    if [ "$NODE_MAJ" -lt 22 ]; then NEED_PKG=1; fi',
+        '  fi',
+        '  if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then',
+        '    NEED_PKG=1',
+        '  fi',
+        '  if [ "$NEED_PKG" -eq 1 ]; then',
+        '    pkg update -y && pkg install -y nodejs-lts curl tar',
+        '  fi',
+        'fi',
+        '',
+        'echo "[Nexo PokeBot] Baixando bot direto do PC ($PC_URL)..."',
+        'curl -fsSL -H "Authorization: Bearer $NEXO_TOKEN" "$PC_URL/api/setup/bundle.tar.gz" -o "$TMP_TGZ"',
+        'mkdir -p "$HOME"',
+        'tar -xzf "$TMP_TGZ" -C "$HOME"',
+        'chmod +x "$INSTALL_DIR/scripts/termux-start.sh" 2>/dev/null || true',
+        '',
+        'BIN_DIR="${PREFIX:-$HOME/.local}/bin"',
+        'mkdir -p "$BIN_DIR"',
+        'cat > "$BIN_DIR/nexo" <<\'EOF\'',
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        'exec bash "${NEXO_DIR:-$HOME/nexo-pokebot}/scripts/termux-start.sh" "$@"',
+        'EOF',
+        'chmod +x "$BIN_DIR/nexo"',
+        '',
+        'echo "[Nexo PokeBot] Gravando pareamento automatico com o PC..."',
+        `NEXO_PEER_B64='${peerB64}' NEXO_INSTALL_DIR="$INSTALL_DIR" node --input-type=module -e '`,
+        'import { mkdirSync, writeFileSync } from "node:fs";',
+        'import { join } from "node:path";',
+        'import { pathToFileURL } from "node:url";',
+        'const mod = await import(pathToFileURL(join(process.env.NEXO_INSTALL_DIR, "src", "headless", "data-dir.mjs")).href);',
+        'const root = mod.ensureDataRoot();',
+        'mkdirSync(root, { recursive: true });',
+        'const raw = Buffer.from(process.env.NEXO_PEER_B64, "base64").toString("utf8");',
+        'writeFileSync(join(root, ".pokebot-mobile-peer.json"), raw, "utf8");',
+        'console.log("[Nexo PokeBot] Pareado em " + root);',
+        '\'',
+        '',
+        'echo "[Nexo PokeBot] Instalacao pronta! Puxando sessoes do PC e iniciando..."',
+        'exec bash "$INSTALL_DIR/scripts/termux-start.sh" --pull-on-boot',
+        '',
+    ].join('\n');
 }
 
 function sendJson(res, statusCode, data) {
@@ -516,6 +774,8 @@ export async function createMobileSyncServer({
         pin: generatePin(),
         pairCode: generatePairCode(),
         pairCodeExpiresAt: Date.now() + PAIR_CODE_TTL_MS,
+        setupCode: generateSetupCode(),
+        setupCodeExpiresAt: Date.now() + SETUP_CODE_TTL_MS,
     };
 
     const rateLimits = new Map();
@@ -586,9 +846,14 @@ export async function createMobileSyncServer({
     let boundPort = Number(port) || 0;
 
     const getPairingInfo = () => {
-        if (Date.now() > credentials.pairCodeExpiresAt) {
+        const now = Date.now();
+        if (now > credentials.pairCodeExpiresAt) {
             credentials.pairCode = generatePairCode();
-            credentials.pairCodeExpiresAt = Date.now() + PAIR_CODE_TTL_MS;
+            credentials.pairCodeExpiresAt = now + PAIR_CODE_TTL_MS;
+        }
+        if (now > credentials.setupCodeExpiresAt) {
+            credentials.setupCode = generateSetupCode();
+            credentials.setupCodeExpiresAt = now + SETUP_CODE_TTL_MS;
         }
         const lanIps = listLanIpv4Addresses();
         const primaryIp = lanIps[0] || '127.0.0.1';
@@ -596,7 +861,9 @@ export async function createMobileSyncServer({
         const lanUrls = lanIps.map((ip) => `http://${ip}:${boundPort}`);
         const lanUrl = `http://${primaryIp}:${boundPort}`;
         const pairUrl = `${lanUrl}/?pair=${credentials.pairCode}`;
-        const qrSvg = renderQrSvg(pairUrl, { size: 220, margin: 2 });
+        const setupUrl = `${lanUrl}/celular?code=${credentials.setupCode}`;
+        const setupCommand = `curl -s ${lanUrl}/s/${credentials.setupCode} | bash`;
+        const qrSvg = renderQrSvg(setupUrl, { size: 220, margin: 2 });
         return {
             role,
             deviceName,
@@ -604,18 +871,25 @@ export async function createMobileSyncServer({
             pin: credentials.pin,
             pairCode: credentials.pairCode,
             pairCodeExpiresAt: credentials.pairCodeExpiresAt,
+            setupCode: credentials.setupCode,
+            setupCodeExpiresAt: credentials.setupCodeExpiresAt,
             localUrl,
             lanUrl,
             lanUrls,
             pairUrl,
+            setupUrl,
+            setupCommand,
             qrSvg,
         };
     };
 
     const regenerateCredentials = () => {
+        const now = Date.now();
         credentials.pin = generatePin();
         credentials.pairCode = generatePairCode();
-        credentials.pairCodeExpiresAt = Date.now() + PAIR_CODE_TTL_MS;
+        credentials.pairCodeExpiresAt = now + PAIR_CODE_TTL_MS;
+        credentials.setupCode = generateSetupCode();
+        credentials.setupCodeExpiresAt = now + SETUP_CODE_TTL_MS;
         return getPairingInfo();
     };
 
@@ -641,6 +915,84 @@ export async function createMobileSyncServer({
                 'Cache-Control': 'no-store',
             });
             res.end(html);
+            return;
+        }
+
+        if (req.method === 'GET' && (urlPath === '/celular' || urlPath === '/setup' || urlPath.startsWith('/setup/'))) {
+            const info = getPairingInfo();
+            const offeredCode = String(
+                reqUrl.searchParams.get('code') || (urlPath.startsWith('/setup/') ? decodeURIComponent(urlPath.slice('/setup/'.length)) : ''),
+            ).trim();
+            const now = Date.now();
+            const valid = Boolean(offeredCode)
+                && now <= credentials.setupCodeExpiresAt
+                && safeEqual(credentials.setupCode, offeredCode);
+            const html = buildMobileLandingHtml({
+                valid,
+                origin: resolveRequestOrigin(req, info.lanUrl),
+                setupCode: credentials.setupCode,
+                pairCode: info.pairCode,
+                deviceName,
+            });
+            res.writeHead(200, {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Cache-Control': 'no-store',
+            });
+            res.end(html);
+            return;
+        }
+
+        if (req.method === 'GET' && urlPath.startsWith('/s/')) {
+            const clientIp = String(req.socket?.remoteAddress || 'unknown');
+            const now = Date.now();
+            const entry = rateLimits.get(clientIp) || { failures: [], lockedUntil: 0 };
+
+            if (now < entry.lockedUntil) {
+                res.writeHead(429, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end('echo "Muitas tentativas invalidas. Aguarde 60 segundos." >&2\nexit 1\n');
+                return;
+            }
+
+            let offeredCode = '';
+            try {
+                offeredCode = decodeURIComponent(urlPath.slice('/s/'.length)).trim();
+            } catch {
+                offeredCode = '';
+            }
+
+            const codeValid = Boolean(offeredCode)
+                && now <= credentials.setupCodeExpiresAt
+                && safeEqual(credentials.setupCode, offeredCode);
+
+            if (!codeValid) {
+                entry.failures = entry.failures.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+                entry.failures.push(now);
+                if (entry.failures.length >= RATE_LIMIT_MAX_ATTEMPTS) {
+                    entry.lockedUntil = now + RATE_LIMIT_LOCK_MS;
+                }
+                rateLimits.set(clientIp, entry);
+                res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end('echo "Codigo de instalacao invalido ou expirado. Gere um novo QR Code no PC." >&2\nexit 1\n');
+                return;
+            }
+
+            rateLimits.delete(clientIp);
+            const info = getPairingInfo();
+            const token = generateBearerToken();
+            activeTokens.set(token, {
+                createdAt: now,
+                label: 'termux-lan-installer',
+            });
+            const script = buildTermuxLanInstallScript({
+                origin: resolveRequestOrigin(req, info.lanUrl),
+                token,
+                deviceName,
+            });
+            res.writeHead(200, {
+                'Content-Type': 'text/x-shellscript; charset=utf-8',
+                'Cache-Control': 'no-store',
+            });
+            res.end(script);
             return;
         }
 
@@ -774,6 +1126,18 @@ export async function createMobileSyncServer({
 
         if (req.method === 'GET' && urlPath === '/api/pairing') {
             sendJson(res, 200, { ok: true, ...getPairingInfo() });
+            return;
+        }
+
+        if (req.method === 'GET' && urlPath === '/api/setup/bundle.tar.gz') {
+            const bundle = buildHeadlessTarGz(REPO_ROOT);
+            res.writeHead(200, {
+                'Content-Type': 'application/gzip',
+                'Content-Disposition': 'attachment; filename="nexo-pokebot-android.tar.gz"',
+                'Content-Length': String(bundle.length),
+                'Cache-Control': 'no-store',
+            });
+            res.end(bundle);
             return;
         }
 

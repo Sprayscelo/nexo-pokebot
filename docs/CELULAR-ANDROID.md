@@ -24,9 +24,22 @@ Antes de comecar, respeite sempre as regras oficiais do jogo:
 
 ---
 
-## 3. Instalacao em 1 comando
+## 3. Instalacao e pareamento em 1 passo pelo proprio PC (Recomendado)
 
-No Termux, cole e execute o comando abaixo:
+Com o **PC** e o **celular** no **mesmo Wi-Fi**, voce nao precisa de GitHub, nem digitar IP, PIN ou copiar sessoes na mao:
+
+1. No **Nexo PokeBot** do PC, clique em **Celular** (barra do topo) e ligue **Ligar servidor Celular**.
+2. Aponte a camera do celular para o **QR Code** na tela do PC e abra o link (`/celular?code=...`).
+3. Na pagina que abrir no celular:
+   - Se ainda nao tiver o Termux instalado, toque em **Baixar Termux (F-Droid)**.
+   - Toque em **Copiar comando automatico** (`curl -s http://<IP>:17899/s/<codigo> | bash`).
+4. Abra o **Termux**, cole o comando e aperte **Enter**.
+   - Ele instala o Node.js LTS, baixa o Nexo PokeBot **direto do seu PC** pela rede local (zero `git`, zero GitHub), cria o atalho `nexo`, grava o pareamento automaticamente, **pausa o PC**, **puxa as 4 sessoes** (PokeIdle + Twitch + Kick + configs) e ja comeca a farmar no celular.
+5. Abra `http://127.0.0.1:17899` no Chrome do celular (login automatico, sem PIN).
+
+### Instalacao alternativa via GitHub (sem PC na rede)
+
+Se quiser instalar pelo GitHub sem usar o servidor LAN do PC:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/felipegakkeku/nexo-pokebot/main/scripts/termux-install.sh | bash
