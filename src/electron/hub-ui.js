@@ -1616,12 +1616,74 @@
 
     let copySource = null;
     let copyBusy = false;
-    function openConfigCopy() {
+    function readSniperConfigFor(acc) {
+        const cfg = snapshots[acc]?.config || {};
+        const fromDom = acc === activeAccount && Boolean(snapshots[acc]?.sniper);
+        const rawRules = Array.isArray(cfg.sniperRules) ? cfg.sniperRules : [];
+        const sniperRules = rawRules
+            .filter((r) => r && typeof r === 'object')
+            .map((r) => {
+                const clone = { ...r, boughtQty: 0 };
+                delete clone.currentMinPrice;
+                delete clone.stats;
+                return clone;
+            });
+        const enabledEl = fromDom ? $('cSniperEnabled') : null;
+        const hideEl = fromDom ? $('cSniperHideLotteryPopup') : null;
+        const intEl = fromDom ? $('cSniperInterval') : null;
+        const goldEl = fromDom ? $('cSniperMinGold') : null;
+        const orbsEl = fromDom ? $('cSniperMinOrbs') : null;
+        const intervalRaw = intEl ? Number(intEl.value) : Number(cfg.sniperIntervalSec ?? 30);
+        const minGoldRaw = goldEl ? Number(goldEl.value) : Number(cfg.sniperMinGoldReserve ?? 0);
+        const minOrbsRaw = orbsEl ? Number(orbsEl.value) : Number(cfg.sniperMinOrbsReserve ?? 0);
+        return {
+            sniperEnabled: enabledEl ? Boolean(enabledEl.checked) : Boolean(cfg.sniperEnabled),
+            sniperHideLotteryPopup: hideEl ? Boolean(hideEl.checked) : cfg.sniperHideLotteryPopup !== false,
+            sniperIntervalSec: Math.max(10, Math.min(300, Math.round(Number.isFinite(intervalRaw) ? intervalRaw : 30))),
+            sniperMinGoldReserve: Math.max(0, Math.round(Number.isFinite(minGoldRaw) ? minGoldRaw : 0)),
+            sniperMinOrbsReserve: Math.max(0, Math.round(Number.isFinite(minOrbsRaw) ? minOrbsRaw : 0)),
+            sniperRules,
+        };
+    }
+    function syncCopySubmitState() {
+        const submit = $('btnConfirmCfgCopy');
+        if (!submit) return;
+        const hasTarget = Boolean($('copyConfigTargets')?.querySelector('input:checked:not(:disabled)'));
+        const genChk = $('copyIncludeGeneral');
+        const snChk = $('copyIncludeSniper');
+        const hasSection = (!genChk && !snChk) || Boolean(genChk?.checked && !genChk.disabled) || Boolean(snChk?.checked && !snChk.disabled);
+        submit.disabled = copyBusy || !hasTarget || !hasSection;
+    }
+    function openConfigCopy(modeOrEvent = 'general') {
         const dialog = $('copyConfigDialog');
         if (!dialog || dialog.open) return;
-        copySource = { acc: editingAccount(), config: readConfigForm() };
+        const mode = modeOrEvent === 'sniper' ? 'sniper' : 'general';
+        const sourceAcc = mode === 'sniper' ? activeAccount : editingAccount();
+        const sourceState = accountConfigState(sourceAcc);
+        const generalConfig = sourceAcc === editingAccount()
+            ? readConfigForm()
+            : (sourceState.draft || sourceState.base || null);
+        const sniperConfig = readSniperConfigFor(sourceAcc);
+        copySource = { acc: sourceAcc, config: generalConfig, sniperConfig };
         $('copyConfigSource').textContent = 'Origem: ' + accountLabel(copySource.acc);
         $('copyConfigStatus').textContent = '';
+        const genChk = $('copyIncludeGeneral');
+        const snChk = $('copyIncludeSniper');
+        if (genChk) {
+            genChk.disabled = !generalConfig;
+            genChk.checked = Boolean(generalConfig) && mode !== 'sniper';
+        }
+        if (snChk) {
+            snChk.disabled = false;
+            snChk.checked = mode === 'sniper';
+        }
+        const snLabel = $('copySniperLabel');
+        if (snLabel) {
+            const count = sniperConfig.sniperRules.length;
+            const ruleTxt = count === 1 ? '1 regra' : `${count} regras`;
+            const stateTxt = sniperConfig.sniperEnabled ? 'ativo' : 'desligado';
+            snLabel.textContent = `Sniper do Mercado (${stateTxt} · ${ruleTxt}, compras zeradas no destino)`;
+        }
         $('copyConfigTargets').replaceChildren(...ACCOUNTS.filter((acc) => acc !== copySource.acc).map((acc) => {
             const label = document.createElement('label');
             const checkbox = document.createElement('input');
@@ -1630,29 +1692,38 @@
             label.append(checkbox, document.createTextNode(' ' + accountLabel(acc)));
             return label;
         }));
-        $('btnConfirmCfgCopy').disabled = true;
+        syncCopySubmitState();
         dialog.showModal();
     }
     async function copySelectedConfig(event) {
         event.preventDefault();
         if (!copySource || copyBusy) return;
         const boxes = Array.from($('copyConfigTargets').querySelectorAll('input:checked:not(:disabled)'));
-        if (!boxes.length) return;
+        const genChk = $('copyIncludeGeneral');
+        const snChk = $('copyIncludeSniper');
+        const includeGeneral = (!genChk && !snChk) ? true : Boolean(genChk?.checked && copySource.config);
+        const includeSniper = Boolean(snChk?.checked);
+        if (!boxes.length || (!includeGeneral && !includeSniper)) return;
         copyBusy = true;
-        const submit = $('btnConfirmCfgCopy');
         const status = $('copyConfigStatus');
         const available = Array.from($('copyConfigTargets').querySelectorAll('input:not(:disabled)'));
-        submit.disabled = true;
+        syncCopySubmitState();
         $('btnCancelCfgCopy').disabled = true;
         available.forEach((box) => { box.disabled = true; });
+        if (genChk) genChk.disabled = true;
+        if (snChk) snChk.disabled = true;
         status.textContent = 'Copiando…';
-        const { acc, config } = copySource;
-        const saved = await flushSave(acc, { retry: true });
+        const { acc, config, sniperConfig } = copySource;
+        const saved = includeGeneral ? await flushSave(acc, { retry: true }) : true;
         if (!saved) {
             status.textContent = 'A configuração da conta de origem ainda precisa ser salva. Revise a origem e tente novamente.';
             available.forEach((box) => { box.disabled = false; });
         } else {
-            const results = await Promise.all(boxes.map((box) => tryApplyConfig(Number(box.dataset.copyAccount), config)));
+            const payload = {
+                ...(includeGeneral ? config : {}),
+                ...(includeSniper ? sniperConfig : {}),
+            };
+            const results = await Promise.all(boxes.map((box) => tryApplyConfig(Number(box.dataset.copyAccount), payload)));
             const feedback = document.createElement('ul');
             for (const [index, box] of boxes.entries()) {
                 const result = results[index];
@@ -1667,8 +1738,10 @@
             status.firstChild.remove();
         }
         copyBusy = false;
+        if (genChk) genChk.disabled = !copySource.config;
+        if (snChk) snChk.disabled = false;
         $('btnCancelCfgCopy').disabled = false;
-        submit.disabled = !$('copyConfigTargets').querySelector('input:checked:not(:disabled)');
+        syncCopySubmitState();
     }
     function accountLabel(acc) {
         const name = nickOf(acc);
@@ -3341,13 +3414,13 @@
             if (ev.target.closest('#btnCfgUndo')) void undoSave();
             if (ev.target.closest('#btnCfgRetry')) void flushSave(editingAccount(), { retry: true });
         });
-        $('btnCopyCfg')?.addEventListener('click', openConfigCopy);
+        $('btnCopyCfg')?.addEventListener('click', () => openConfigCopy('general'));
+        $('btnCopySniperCfg')?.addEventListener('click', () => openConfigCopy('sniper'));
         $('btnCancelCfgCopy')?.addEventListener('click', () => $('copyConfigDialog').close());
         $('copyConfigDialog')?.addEventListener('cancel', (ev) => { if (copyBusy) ev.preventDefault(); });
         $('copyConfigForm')?.addEventListener('submit', (ev) => void copySelectedConfig(ev));
-        $('copyConfigTargets')?.addEventListener('change', () => {
-            $('btnConfirmCfgCopy').disabled = !$('copyConfigTargets').querySelector('input:checked:not(:disabled)');
-        });
+        $('copyConfigTargets')?.addEventListener('change', syncCopySubmitState);
+        $('copyConfigSections')?.addEventListener('change', syncCopySubmitState);
         $('accountTabs')?.addEventListener('pointerdown', () => void flushSave(), true);
         window.addEventListener('beforeunload', () => { for (const acc of ACCOUNTS) void flushSave(acc); });
 

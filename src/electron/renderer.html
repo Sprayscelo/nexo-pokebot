@@ -1073,7 +1073,10 @@
               <div class="toggle-list">
                 <div class="sniper-top-row">
                   <label class="toggle-item"><input type="checkbox" id="cSniperEnabled" /> Ativar Sniper do Mercado</label>
-                  <button type="button" class="btn sm" id="btnSniperScanNow" data-icon="refresh">Buscar agora</button>
+                  <div class="sniper-top-actions">
+                    <button type="button" class="btn sm" id="btnCopySniperCfg" aria-haspopup="dialog" data-icon="copy">Copiar para outras contas</button>
+                    <button type="button" class="btn sm" id="btnSniperScanNow" data-icon="refresh">Buscar agora</button>
+                  </div>
                 </div>
                 <label class="toggle-item"><input type="checkbox" id="cSniperHideLotteryPopup" checked /> Ocultar janela de "Sorteio da Liberação" na tela do jogo</label>
               </div>
@@ -1832,7 +1835,14 @@
     <form id="copyConfigForm">
       <h2 id="copyConfigTitle">Copiar configurações</h2>
       <p id="copyConfigSource"></p>
-      <p>Substitui rotinas, limites, objetivo de farm e preferências de lives nas contas escolhidas.</p>
+      <p id="copyConfigHint">Substitui nas contas escolhidas apenas os blocos marcados abaixo.</p>
+      <fieldset>
+        <legend>O que copiar</legend>
+        <div id="copyConfigSections">
+          <label><input type="checkbox" id="copyIncludeGeneral" checked /> Automação geral (rotinas, limites, objetivo e lives)</label>
+          <label><input type="checkbox" id="copyIncludeSniper" /> <span id="copySniperLabel">Sniper do Mercado (regras, reservas e intervalo)</span></label>
+        </div>
+      </fieldset>
       <fieldset><legend>Contas de destino</legend><div id="copyConfigTargets"></div></fieldset>
       <div role="status" id="copyConfigStatus" aria-live="polite"></div>
       <div class="copy-settings-actions">

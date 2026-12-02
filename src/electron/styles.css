@@ -3398,11 +3398,12 @@ body.dragging-card .tab-panel > .card:not(.card-dragging) { transition: transfor
 }
 .settings-result:hover { border-color: var(--accent); }
 .settings-result span { color: var(--muted); }
+.sniper-top-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .copy-settings { width: min(450px, calc(100% - 24px)); height: auto; }
 .copy-settings form { padding: 16px; overflow: auto; }
 .copy-settings p { color: var(--muted); }
 .copy-settings fieldset { border: 1px solid var(--border); margin: 12px 0; }
-#copyConfigTargets { display: grid; gap: 8px; }
+#copyConfigSections, #copyConfigTargets { display: grid; gap: 8px; }
 .copy-settings-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 @media (max-width: 640px) {
   .settings-layout { grid-template-columns: 116px minmax(0, 1fr); }

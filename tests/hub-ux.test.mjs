@@ -316,6 +316,107 @@ test('cópia aplica somente nos destinos marcados e mostra falhas sem contabiliz
     assert.equal(snapshots[4].config.minGoldReserve, 4000);
 });
 
+test('cópia permite incluir configurações e regras do Sniper do Mercado zerando boughtQty no destino', async (t) => {
+    const fixture = savedAccounts();
+    fixture[2].config = {
+        ...fixture[2].config,
+        sniperEnabled: true,
+        sniperHideLotteryPopup: false,
+        sniperIntervalSec: 15,
+        sniperMinGoldReserve: 50000,
+        sniperMinOrbsReserve: 10,
+        sniperRules: [{
+            id: 'sr_1',
+            kind: 'item',
+            itemId: 205,
+            itemName: 'Revive',
+            currency: 'gold',
+            maxPrice: 1200,
+            maxQty: 5,
+            boughtQty: 3,
+            autoBuy: true,
+            enabled: true,
+        }],
+    };
+    const { element, click, change, waitFor, snapshots } = await mountHub(t, fixture);
+    await click('#btnSettings');
+    await change('#automationSettingsAccount', '2');
+    await click('#btnCopyCfg');
+    assert.ok(element('#copyConfigDialog').open);
+    assert.equal(element('#copyIncludeGeneral').checked, true);
+    assert.equal(element('#copyIncludeSniper').checked, false);
+
+    await change('#copyIncludeSniper', true);
+    await change('[data-copy-account="1"]', true);
+    await click('#btnConfirmCfgCopy');
+    await waitFor(() => /Copiado/i.test(element('#copyConfigStatus').textContent), 'cópia com Sniper concluída');
+
+    assert.equal(snapshots[1].config.minGoldReserve, 2000);
+    assert.equal(snapshots[1].config.sniperEnabled, true);
+    assert.equal(snapshots[1].config.sniperHideLotteryPopup, false);
+    assert.equal(snapshots[1].config.sniperIntervalSec, 15);
+    assert.equal(snapshots[1].config.sniperMinGoldReserve, 50000);
+    assert.equal(snapshots[1].config.sniperMinOrbsReserve, 10);
+    assert.equal(snapshots[1].config.sniperRules.length, 1);
+    assert.equal(snapshots[1].config.sniperRules[0].itemId, 205);
+    assert.equal(snapshots[1].config.sniperRules[0].boughtQty, 0);
+    assert.equal(snapshots[2].config.sniperRules[0].boughtQty, 3);
+});
+
+test('botão de cópia no card do Sniper copia apenas o Sniper sem sobrescrever automação geral', async (t) => {
+    const fixture = savedAccounts();
+    fixture[1].config = {
+        ...fixture[1].config,
+        sniperEnabled: true,
+        sniperHideLotteryPopup: true,
+        sniperIntervalSec: 20,
+        sniperMinGoldReserve: 75000,
+        sniperMinOrbsReserve: 5,
+        sniperRules: [{
+            id: 'sr_pk_1',
+            kind: 'pokemon',
+            speciesId: 25,
+            speciesName: 'Pikachu',
+            minLevel: 10,
+            maxLevel: 50,
+            minNota: 4,
+            minPower: 2,
+            minIv: 80,
+            onlyShiny: true,
+            currency: 'orb',
+            maxPrice: 15,
+            maxQty: 2,
+            boughtQty: 1,
+            autoBuy: false,
+            enabled: true,
+        }],
+    };
+    const { element, click, change, waitFor, snapshots } = await mountHub(t, fixture);
+    await click('#btnCopySniperCfg');
+    assert.ok(element('#copyConfigDialog').open);
+    assert.equal(element('#copyIncludeSniper').checked, true);
+    assert.equal(element('#copyIncludeGeneral').checked, false);
+
+    await change('[data-copy-account="3"]', true);
+    assert.equal(element('#btnConfirmCfgCopy').disabled, false);
+    await change('#copyIncludeSniper', false);
+    assert.equal(element('#btnConfirmCfgCopy').disabled, true);
+    await change('#copyIncludeSniper', true);
+    assert.equal(element('#btnConfirmCfgCopy').disabled, false);
+
+    await click('#btnConfirmCfgCopy');
+    await waitFor(() => /Copiado/i.test(element('#copyConfigStatus').textContent), 'cópia direta do Sniper concluída');
+
+    assert.equal(snapshots[3].config.minGoldReserve, 3000);
+    assert.equal(snapshots[3].config.sniperEnabled, true);
+    assert.equal(snapshots[3].config.sniperIntervalSec, 20);
+    assert.equal(snapshots[3].config.sniperMinGoldReserve, 75000);
+    assert.equal(snapshots[3].config.sniperMinOrbsReserve, 5);
+    assert.equal(snapshots[3].config.sniperRules[0].speciesId, 25);
+    assert.equal(snapshots[3].config.sniperRules[0].onlyShiny, true);
+    assert.equal(snapshots[3].config.sniperRules[0].boughtQty, 0);
+});
+
 test('ações da Grade conectam, reconectam, retomam e abrem o jogo da conta indicada', async (t) => {
     const fixture = savedAccounts();
     fixture[1].status = 'disconnected';
