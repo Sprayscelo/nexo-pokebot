@@ -4883,3 +4883,191 @@ test('troca de hunt desligada nao inicia hunt ao conectar nem tira do Centro man
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('/hunt auto agenda troca durante timer de 3s e caido comum e troca direto quando o timer zera', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pokebot-guide-lock-'));
+    try {
+        const sent = [];
+        let fakeNow = 1_700_000_700_000;
+        let frame;
+        let reads = 0;
+        const controller = createHeadlessController({
+            cwd: dir,
+            configPath: join(dir, 'cfg.json'),
+            sessionPath: join(dir, 'sess.json'),
+            autoLoadSession: false,
+            disableHeadlessHuntGuide: true,
+            disableBrowserProfileSync: true,
+            disableVotePolling: true,
+            huntGuideIntervalMs: 30_000,
+            nowFn: () => fakeNow,
+            initialConfig: { huntGuideMode: 'auto', targetHuntSlug: 'atual', caidosEnabled: true, liveEnabled: false, ensureNativeAutoHeal: false, restockEnabled: false },
+            resolveSession: () => ({ nick: 'GuideLockTester' }),
+            browserBridgeFactory: async (options) => {
+                frame = options.onFrame;
+                return {
+                    close() {},
+                    isReady: () => true,
+                    send(action) { sent.push(action); return true; },
+                    readHuntGuide: async () => {
+                        reads += 1;
+                        return { slug: 'melhor', name: 'Melhor', level: 50, pokemonId: 2, pokemonLevel: 90, value: 5000, unsafe: false };
+                    },
+                };
+            },
+        });
+        const until = async (done, limitMs = 2500) => {
+            const deadline = Date.now() + limitMs;
+            while (!done() && Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+            }
+            assert.ok(done(), 'condicao esperada nao satisfeita dentro do limite');
+        };
+        try {
+            controller.attachBrowser({ waitForWelcome: true, seedSession: false });
+            await until(() => frame);
+            frame(JSON.stringify({
+                t: 'welcome',
+                hunts: [
+                    { slug: 'atual', nome: 'Atual', nivel: 30 },
+                    { slug: 'melhor', nome: 'Melhor', nivel: 50 },
+                ],
+                estado: {
+                    cheio: true,
+                    nick: 'GuideLockTester',
+                    level: 90,
+                    activeId: 2,
+                    huntSlug: 'atual',
+                    noCentro: false,
+                    servidorAgora: fakeNow,
+                    centroLivreEm: fakeNow + 3000,
+                    balls: { 1: 20 },
+                    pokemons: [{ id: 2, level: 90, hp: 100, maxHp: 100 }],
+                },
+            }));
+            // Wave ativa + caido comum no campo: mantem o lock de 3s sem travar por caido comum
+            frame(JSON.stringify({
+                t: 'campo.init',
+                slug: 'atual',
+                ts: fakeNow,
+                mobs: [
+                    { s: 's1', n: 'Zubat', speciesId: 41, nv: 20, x: true, xr: 20_000 },
+                    { s: 's2', n: 'Zubat', speciesId: 41, nv: 20, hp: 100, hpMax: 100 },
+                ],
+            }));
+
+            // Mesmo com intervalo de 30s, confirmacao rapida deve rodar em <= 1.5s e agendar a troca
+            await until(() => reads >= 2 && controller.getSnapshot({ includeHunts: false }).trainer.pendingHuntSlug === 'melhor');
+            assert.equal(sent.some((a) => a.t === 'hunt.select'), false);
+            assert.equal(sent.some((a) => a.t === 'centro.ir'), false);
+
+            // Assim que os 3 segundos acabam, troca direto para a hunt sem passar pelo Centro
+            fakeNow += 3100;
+            frame(JSON.stringify({
+                t: 'estado',
+                estado: { servidorAgora: fakeNow, centroLivreEm: fakeNow - 100 },
+            }));
+            assert.deepEqual(sent.filter((a) => a.t === 'hunt.select'), [{ t: 'hunt.select', slug: 'melhor' }]);
+            assert.equal(sent.some((a) => a.t === 'centro.ir'), false);
+            assert.equal(controller.getSnapshot({ includeHunts: false }).trainer.pendingHuntSlug, null);
+            assert.equal(controller.getSnapshot({ includeHunts: false }).config.targetHuntSlug, 'melhor');
+        } finally {
+            controller.stop();
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('ativar /hunt auto no Centro inicia a hunt recomendada, enquanto go-center manual respeita permanencia no Centro', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pokebot-guide-center-'));
+    try {
+        const sent = [];
+        let fakeNow = 1_700_000_800_000;
+        let frame;
+        let recommendedSlug = 'melhor';
+        const controller = createHeadlessController({
+            cwd: dir,
+            configPath: join(dir, 'cfg.json'),
+            sessionPath: join(dir, 'sess.json'),
+            autoLoadSession: false,
+            disableHeadlessHuntGuide: true,
+            disableBrowserProfileSync: true,
+            disableVotePolling: true,
+            huntGuideIntervalMs: 60,
+            nowFn: () => fakeNow,
+            initialConfig: { huntGuideMode: 'off', liveEnabled: false, ensureNativeAutoHeal: false, restockEnabled: false },
+            resolveSession: () => ({ nick: 'GuideCenterTester' }),
+            browserBridgeFactory: async (options) => {
+                frame = options.onFrame;
+                return {
+                    close() {},
+                    isReady: () => true,
+                    send(action) { sent.push(action); return true; },
+                    readHuntGuide: async () => ({
+                        slug: recommendedSlug,
+                        name: recommendedSlug,
+                        level: 50,
+                        pokemonId: 2,
+                        pokemonLevel: 90,
+                        value: 4000,
+                        unsafe: false,
+                    }),
+                };
+            },
+        });
+        const until = async (done, limitMs = 1500) => {
+            const deadline = Date.now() + limitMs;
+            while (!done() && Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            assert.ok(done(), 'condicao esperada nao satisfeita dentro do limite');
+        };
+        try {
+            controller.attachBrowser({ waitForWelcome: true, seedSession: false });
+            await until(() => frame);
+            frame(JSON.stringify({
+                t: 'welcome',
+                hunts: [
+                    { slug: 'melhor', nome: 'Melhor', nivel: 50 },
+                    { slug: 'outra', nome: 'Outra', nivel: 60 },
+                ],
+                estado: {
+                    cheio: true,
+                    nick: 'GuideCenterTester',
+                    level: 90,
+                    activeId: 2,
+                    huntSlug: null,
+                    noCentro: true,
+                    servidorAgora: fakeNow,
+                    centroLivreEm: 0,
+                    pokemons: [{ id: 2, level: 90, hp: 100, maxHp: 100 }],
+                },
+            }));
+            assert.equal(sent.some((a) => a.t === 'hunt.select'), false);
+
+            // Ligar /hunt auto estando parado no Centro limpa manualCenter e entra direto na hunt recomendada
+            controller.updateConfig({ huntGuideMode: 'auto' });
+            await until(() => sent.some((a) => a.t === 'hunt.select' && a.slug === 'melhor'));
+
+            // Jogador entra na hunt e depois clica manualmente em go-center -> fica no Centro mesmo com auto ativo
+            frame(JSON.stringify({
+                t: 'estado',
+                estado: { noCentro: false, huntSlug: 'melhor', servidorAgora: fakeNow, centroLivreEm: 0 },
+            }));
+            assert.equal(controller.triggerAction('go-center'), true);
+            assert.deepEqual(sent.at(-1), { t: 'centro.ir' });
+            recommendedSlug = 'outra';
+            frame(JSON.stringify({
+                t: 'estado',
+                estado: { noCentro: true, huntSlug: null, servidorAgora: fakeNow, centroLivreEm: 0 },
+            }));
+            await new Promise((resolve) => setTimeout(resolve, 220));
+            assert.equal(sent.some((a) => a.t === 'hunt.select' && a.slug === 'outra'), false, 'go-center manual deve manter conta no Centro');
+        } finally {
+            controller.stop();
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
