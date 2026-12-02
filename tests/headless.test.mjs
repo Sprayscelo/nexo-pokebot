@@ -2100,6 +2100,19 @@ test('restock: escala limiar proporcional ao alvo, forca no botao manual, respei
         assert.equal(controller.getSnapshot().config.minBalls, 350);
         assert.equal(controller.getSnapshot().config.minPotions, 70);
 
+        controller.updateConfig({ minBalls: 125, minPotions: 50, minRevives: 4 });
+        controller.updateConfig({ dailyPassEnabled: true });
+        const customLimits = controller.getSnapshot().config;
+        assert.deepEqual([customLimits.minBalls, customLimits.minPotions, customLimits.minRevives], [125, 50, 4]);
+        controller.updateConfig({ minBalls: null, minPotions: null, minRevives: null });
+        const defaultLimits = controller.getSnapshot().config;
+        assert.deepEqual([defaultLimits.minBalls, defaultLimits.minPotions, defaultLimits.minRevives], [
+            350,
+            70,
+            Math.min(defaultLimits.targetRevives, Math.max(5, Math.round(defaultLimits.targetRevives * 0.35))),
+        ]);
+        controller.updateConfig({ dailyPassEnabled: false });
+
         controller.start();
         await new Promise((r) => setTimeout(r, 40));
         // Reserva de 50.000 bloqueia gold de 5.000 -> gera aviso no log no restock manual

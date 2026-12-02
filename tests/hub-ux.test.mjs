@@ -1,0 +1,447 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { setImmediate, setTimeout } from 'node:timers/promises';
+import test from 'node:test';
+import { JSDOM, VirtualConsole } from 'jsdom';
+
+const base = new URL('../src/electron/', import.meta.url);
+const html = readFileSync(new URL('renderer.html', base), 'utf8');
+const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)]
+    .map(([, name]) => readFileSync(new URL(name, base), 'utf8'));
+const source = scripts.join('\n').replace(/^init\(\);$/m, 'window.rendererReady = init();');
+
+function savedAccounts() {
+    return Object.fromEntries([1, 2, 3, 4].map((account) => [
+        account,
+        {
+            status: 'paused',
+            trainer: { nick: `Treinador ${account}` },
+            session: { nick: `Treinador ${account}` },
+            config: { dailyPassEnabled: false, minGoldReserve: account * 1000 },
+        },
+    ]));
+}
+
+async function mountHub(t, initialSnapshots = savedAccounts()) {
+    const errors = [];
+    const console = new VirtualConsole();
+    console.on('jsdomError', (error) => errors.push(error));
+    const dom = new JSDOM(html.replace(/<script[\s\S]*?<\/script>/g, ''), {
+        runScripts: 'outside-only',
+        url: 'https://nexo.test/renderer.html',
+        pretendToBeVisual: true,
+        virtualConsole: console,
+    });
+    const { window } = dom;
+    t.after(() => {
+        window.close();
+        assert.deepEqual(errors.map(({ message }) => message), []);
+    });
+
+    const calls = [];
+    const snapshots = structuredClone(initialSnapshots);
+    const actionReplies = new Map();
+    const soundWrites = [];
+    let sound = { enabled: true, events: {} };
+    window.pokeHub = new Proxy({
+        getWebviewPreload: async () => '',
+        getAllSnapshots: async () => structuredClone(snapshots),
+        attachWebview: async (account) => {
+            calls.push({ action: 'attach-webview', account });
+            const reply = actionReplies.get(`attach-webview:${account}`);
+            if (reply) return reply();
+            snapshots[account].status = 'bridge';
+            return { ok: true };
+        },
+        detachWebview: async (account, payload) => {
+            calls.push({ action: 'detach-webview', account, payload: structuredClone(payload) });
+            const reply = actionReplies.get(`detach-webview:${account}`);
+            if (reply) return reply();
+            snapshots[account].status = payload.startHeadless ? 'connected' : 'disconnected';
+            return { ok: true, snapshots: structuredClone(snapshots) };
+        },
+        getSoundConfig: async () => structuredClone(sound),
+        setSoundConfig: async (patch) => {
+            const changes = structuredClone(patch);
+            soundWrites.push(changes);
+            if (changes.event && changes.channel) (sound.events[changes.event] ??= {})[changes.channel] = changes.value;
+            if ('enabled' in changes) sound = { ...sound, enabled: changes.enabled };
+            return structuredClone(sound);
+        },
+        action: async (account, action, payload) => {
+            calls.push({ action, account, payload: structuredClone(payload) });
+            const reply = actionReplies.get(`${action}:${account}`);
+            if (reply) return reply();
+            if (action === 'set-config') Object.assign(snapshots[account].config, payload.config);
+            if (action === 'pause') snapshots[account].status = 'paused';
+            if (action === 'start') snapshots[account].status = 'connected';
+            return { ok: true, snapshots: structuredClone(snapshots) };
+        },
+    }, { get: (target, key) => target[key] ?? (async () => null) });
+
+    window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    window.HTMLDialogElement.prototype.close = function (returnValue = '') {
+        this.returnValue = returnValue;
+        this.open = false;
+        this.dispatchEvent(new window.Event('close'));
+    };
+    window.document.addEventListener('submit', (event) => {
+        if (event.target.getAttribute('method') !== 'dialog') return;
+        event.preventDefault();
+        event.target.closest('dialog')?.close(event.submitter?.value);
+    });
+    window.eval(source);
+    assert.ok(window.rendererReady, 'inicialização do renderer encontrada');
+    await window.rendererReady;
+    await setImmediate();
+
+    const element = (selector) => {
+        const node = window.document.querySelector(selector);
+        assert.ok(node, `controle encontrado: ${selector}`);
+        return node;
+    };
+    const click = async (selector) => {
+        element(selector).click();
+        await setImmediate();
+    };
+    const change = async (selector, value, type = 'change') => {
+        const node = element(selector);
+        if (typeof value === 'boolean') node.checked = value;
+        else node.value = value;
+        node.dispatchEvent(new window.Event(type, { bubbles: true }));
+        await setImmediate();
+    };
+    const waitFor = async (predicate, message) => {
+        const end = Date.now() + 2500;
+        while (!predicate() && Date.now() < end) await setTimeout(20);
+        assert.ok(predicate(), message);
+    };
+    return { window, element, click, change, waitFor, calls, snapshots, actionReplies, soundWrites };
+}
+
+test('os quatro modos preservam o jogo e só a confirmação do Eco inicia Headless', async (t) => {
+    const { window, element, click, change, calls } = await mountHub(t);
+    await click('.acc-tab[data-acc="2"]');
+    await click('#btnToggleEmbedded');
+    assert.deepEqual(calls, [{ action: 'attach-webview', account: 2 }]);
+    const game = element('#wv-body-2 webview[partition="persist:conta2"]');
+
+    for (const mode of ['grid', 'panel-only', 'panels-grid', 'split']) {
+        await click(`[data-view="${mode}"]`);
+        assert.ok(element('#workspace').classList.contains(`mode-${mode}`));
+        assert.ok(game.isConnected, `jogo continua aberto no modo ${mode}`);
+    }
+    await change('#viewModeSelect', 'grid');
+    assert.ok(element('#workspace').classList.contains('mode-grid'));
+    await click('#btnAllHeadless');
+    assert.ok(element('#ecoConfirm').open);
+    assert.equal(calls.length, 1);
+    await click('#btnCancelEco');
+    assert.ok(!element('#ecoConfirm').open);
+    assert.ok(game.isConnected);
+
+    await click('#btnAllHeadless');
+    await click('#btnConfirmEco');
+    assert.deepEqual(calls.at(-1), {
+        action: 'detach-webview', account: 2, payload: { startHeadless: true },
+    });
+    assert.equal(calls.length, 2);
+    assert.equal(game.isConnected, false);
+    assert.equal(window.document.querySelector('#wv-body-2 webview'), null);
+});
+
+test('falha parcial no Eco mantém o jogo afetado e conclui a transição da outra conta', async (t) => {
+    const { window, element, click, waitFor, calls, actionReplies } = await mountHub(t);
+    await click('[data-view="grid"]');
+    await click('[data-slot-act="game"][data-slot="1"]');
+    await click('[data-slot-act="game"][data-slot="2"]');
+    const failedGame = element('#wv-body-1 webview');
+    actionReplies.set('detach-webview:1', () => ({ ok: false, error: 'Falha simulada' }));
+
+    await click('#btnAllHeadless');
+    assert.equal(element('#ecoConfirmAccounts').querySelectorAll('li').length, 2);
+    await click('#btnConfirmEco');
+    await waitFor(() => calls.filter(({ action }) => action === 'detach-webview').length === 2, 'ambos os jogos processados');
+    assert.equal(failedGame.isConnected, true);
+    assert.equal(window.document.querySelector('#wv-body-2 webview'), null);
+});
+
+test('Configurações abre nos quatro modos e a edição contextual preserva a conta ativa', async (t) => {
+    const { element, click, change, calls, snapshots } = await mountHub(t);
+    for (const mode of ['split', 'grid', 'panel-only', 'panels-grid']) {
+        await click(`[data-view="${mode}"]`);
+        await click('#btnSettings');
+        assert.ok(element('#automationSettings').open, `Configurações em ${mode}`);
+        assert.equal(element('#automationSettingsAccount').value, '1');
+        assert.ok(element('#workspace').classList.contains(`mode-${mode}`));
+        element('#automationSettings').close();
+    }
+
+    await click('.pcard [data-open-settings][data-settings-account="3"]');
+    assert.equal(element('#automationSettingsAccount').value, '3');
+    assert.equal(element('.acc-tab.active').dataset.acc, '1');
+    assert.ok(element('#workspace').classList.contains('mode-panels-grid'));
+    await change('#automationSettingsAccount', '4');
+    assert.equal(element('.acc-tab.active').dataset.acc, '1');
+    assert.equal(element('#cReserve').value, '4000');
+    await change('#cReserve', '17000', 'input');
+    element('#automationSettings').close();
+    await setImmediate();
+
+    assert.deepEqual(calls.filter(({ action }) => action === 'set-config').map(({ account }) => account), [4]);
+    assert.equal(snapshots[4].config.minGoldReserve, 17000);
+    assert.equal(snapshots[1].config.minGoldReserve, 1000);
+
+    await click('[data-view="grid"]');
+    await click('[data-open-settings][data-settings-account="2"]');
+    assert.equal(element('#automationSettingsAccount').value, '2');
+    assert.ok(element('#workspace').classList.contains('mode-grid'));
+    await click('#colModeRow [data-col-mode="topcatch"]');
+    await click('#automationSettings button[aria-label="Fechar configurações"]');
+    assert.equal(snapshots[2].config.farmObjective, 'topcatch');
+    assert.notEqual(snapshots[1].config.farmObjective, 'topcatch');
+});
+
+test('busca de Configurações navega até o controle de limite', async (t) => {
+    const { window, element, click, change } = await mountHub(t);
+    await click('#btnSettings');
+    await change('#settingsSearch', 'reserva de gold', 'input');
+    const results = Array.from(window.document.querySelectorAll('[data-settings-result]'));
+    const result = results.find((button) => /reserva/i.test(button.textContent));
+    assert.ok(result, 'busca por reserva de gold encontra o campo');
+    result.click();
+    await setImmediate();
+    const reserve = element('#cReserve');
+    assert.equal(reserve.closest('[hidden], .hidden'), null);
+    assert.equal(window.document.activeElement, reserve);
+    assert.equal(element('#automationSettingsBody').dataset.configGroup, 'purchases');
+});
+
+test('fechar Configurações em Perfis mantém os cartões da aba Automação acessíveis', async (t) => {
+    const { element, click } = await mountHub(t);
+    await click('#btnSettings');
+    await click('[data-settings-group="profiles"]');
+    assert.equal(element('[data-card="routines"]').hidden, true);
+    assert.equal(element('[data-card="prefs"]').hidden, true);
+    await click('#automationSettings button[aria-label="Fechar configurações"]');
+    await click('[data-subtab="automation"]');
+    assert.ok(!element('#tab-automation').classList.contains('hidden'));
+    assert.equal(element('#tab-automation [data-card="routines"]').hidden, false);
+    assert.equal(element('#tab-automation [data-card="prefs"]').hidden, false);
+});
+
+test('salvamento rejeitado preserva o valor, permite tentar novamente e desfazer na mesma conta', async (t) => {
+    const { window, element, click, change, waitFor, calls, snapshots, actionReplies } = await mountHub(t);
+    await click('#btnSettings');
+    await change('#automationSettingsAccount', '2');
+    actionReplies.set('set-config:2', () => ({ ok: false, error: 'Conexão indisponível' }));
+    await change('#cPass', true);
+    await waitFor(() => window.document.querySelector('#btnCfgRetry'), 'falha inclui botão de nova tentativa');
+    assert.equal(element('#cPass').checked, true);
+    assert.equal(snapshots[2].config.dailyPassEnabled, false);
+
+    actionReplies.delete('set-config:2');
+    await click('#btnCfgRetry');
+    await waitFor(() => window.document.querySelector('#btnCfgUndo'), 'sucesso inclui botão desfazer');
+    assert.equal(snapshots[2].config.dailyPassEnabled, true);
+    assert.equal(snapshots[1].config.dailyPassEnabled, false);
+    await click('#btnCfgUndo');
+    assert.equal(snapshots[2].config.dailyPassEnabled, false);
+    assert.deepEqual(calls.filter(({ action }) => action === 'set-config').map(({ account }) => account), [2, 2, 2]);
+
+    await change('#cPass', true);
+    await waitFor(() => snapshots[2].config.dailyPassEnabled, 'é possível refazer a mesma edição logo após desfazer');
+});
+
+test('resposta atrasada de uma conta preserva as alterações em outra conta', async (t) => {
+    const { element, click, change, waitFor, calls, snapshots, actionReplies } = await mountHub(t);
+    await click('#btnSettings');
+    await change('#automationSettingsAccount', '2');
+    const { promise, resolve } = Promise.withResolvers();
+    actionReplies.set('set-config:2', () => promise);
+    await change('#cReserve', '55000', 'input');
+    await waitFor(() => calls.some(({ action, account }) => action === 'set-config' && account === 2), 'salvamento da conta 2 enviado');
+
+    await change('#automationSettingsAccount', '3');
+    assert.equal(element('#cReserve').value, '3000');
+    await change('#cReserve', '66000', 'input');
+    snapshots[2].config.minGoldReserve = 55000;
+    resolve({ ok: true, snapshots: structuredClone(snapshots) });
+
+    await waitFor(() => snapshots[3].config.minGoldReserve === 66000, 'alteração da conta 3 salva');
+    assert.equal(element('#automationSettingsAccount').value, '3');
+    assert.equal(element('#cReserve').value, '66000');
+    assert.equal(snapshots[2].config.minGoldReserve, 55000);
+    assert.deepEqual(calls.filter(({ action }) => action === 'set-config').map(({ account }) => account), [2, 3]);
+});
+
+test('trocar conta enquanto o salvamento está pendente envia a edição seguinte uma vez', async (t) => {
+    const { click, change, waitFor, calls, snapshots, actionReplies } = await mountHub(t);
+    await click('#btnSettings');
+    await change('#automationSettingsAccount', '2');
+    const { promise, resolve } = Promise.withResolvers();
+    actionReplies.set('set-config:2', () => promise);
+    await change('#cReserve', '55000', 'input');
+    await waitFor(() => calls.some(({ action }) => action === 'set-config'), 'primeira edição enviada');
+
+    await change('#cReserve', '56000', 'input');
+    await change('#automationSettingsAccount', '3');
+    actionReplies.delete('set-config:2');
+    snapshots[2].config.minGoldReserve = 55000;
+    resolve({ ok: true, snapshots: structuredClone(snapshots) });
+    await waitFor(() => snapshots[2].config.minGoldReserve === 56000, 'segunda edição salva');
+    await setImmediate();
+
+    const saves = calls.filter(({ action }) => action === 'set-config');
+    assert.deepEqual(saves.map(({ account, payload }) => [account, payload.config.minGoldReserve]), [[2, 55000], [2, 56000]]);
+});
+
+test('cópia aplica somente nos destinos marcados e mostra falhas sem contabilizá-las como sucesso', async (t) => {
+    const { element, click, change, waitFor, calls, snapshots, actionReplies } = await mountHub(t);
+    await click('#btnSettings');
+    await change('#automationSettingsAccount', '2');
+    await click('#btnCopyCfg');
+    assert.ok(element('#copyConfigDialog').open);
+    assert.equal(calls.filter(({ action }) => action === 'set-config').length, 0);
+
+    await change('[data-copy-account="1"]', true);
+    await change('[data-copy-account="3"]', true);
+    await change('[data-copy-account="4"]', false);
+    actionReplies.set('set-config:3', () => null);
+    await click('#btnConfirmCfgCopy');
+    await waitFor(() => /falh|não|erro/i.test(element('#copyConfigStatus').textContent), 'destino com falha sinalizado');
+    assert.deepEqual(calls.filter(({ action }) => action === 'set-config').map(({ account }) => account), [1, 3]);
+    assert.equal(snapshots[1].config.minGoldReserve, 2000);
+    assert.equal(snapshots[3].config.minGoldReserve, 3000);
+    assert.equal(snapshots[4].config.minGoldReserve, 4000);
+});
+
+test('ações da Grade conectam, reconectam, retomam e abrem o jogo da conta indicada', async (t) => {
+    const fixture = savedAccounts();
+    fixture[1].status = 'disconnected';
+    delete fixture[1].session;
+    fixture[2].status = 'error';
+    fixture[2].session.exp = Math.floor(Date.now() / 1000) - 60;
+    fixture[4].status = 'connected';
+    const { element, click, calls } = await mountHub(t, fixture);
+    await click('[data-view="grid"]');
+
+    const actions = ['Conectar conta', 'Reconectar', 'Retomar farm', 'Abrir jogo'];
+    for (const [index, label] of actions.entries()) {
+        const selector = `[data-slot-act="primary"][data-slot="${index + 1}"]`;
+        assert.equal(element(selector).textContent, label);
+        await click(selector);
+    }
+    assert.deepEqual(calls, [
+        { action: 'login-pokeidle', account: 1, payload: { interactive: true } },
+        { action: 'login-pokeidle', account: 2, payload: { interactive: true } },
+        { action: 'start', account: 3, payload: {} },
+        { action: 'attach-webview', account: 4 },
+    ]);
+});
+
+test('falha ao abrir jogo informa a conta afetada e permite nova tentativa', async (t) => {
+    const { window, element, click, waitFor, calls, actionReplies } = await mountHub(t);
+    await click('[data-view="grid"]');
+    const selector = '[data-slot-act="game"][data-slot="2"]';
+    actionReplies.set('attach-webview:2', () => ({ ok: false, error: 'Janela indisponível' }));
+    await click(selector);
+    await waitFor(() => element('#toastStack').textContent.includes('Janela indisponível'), 'erro de abertura exibido');
+    assert.match(element('#toastStack').textContent, /Conta 2/);
+    assert.equal(window.document.querySelector('#wv-body-2 webview'), null);
+
+    actionReplies.delete('attach-webview:2');
+    await click(selector);
+    assert.ok(element('#wv-body-2 webview[partition="persist:conta2"]'));
+    assert.deepEqual(calls.map(({ action, account }) => [action, account]), [['attach-webview', 2], ['attach-webview', 2]]);
+});
+
+test('preferências globais de notificações e conexões por conta acionam os serviços corretos', async (t) => {
+    const { element, click, change, calls, soundWrites } = await mountHub(t);
+    await click('#btnSettings');
+    await click('[data-settings-tab="notifications"]');
+    assert.equal(element('#settingsAppScope').hidden, false);
+    await change('[data-alert-ch="toast"][data-alert-ev="shinyMiss"]', true);
+    assert.ok(soundWrites.some(({ event, channel, value }) => event === 'shinyMiss' && channel === 'toast' && value === true));
+    assert.equal(calls.length, 0);
+
+    await click('[data-settings-tab="connections"]');
+    await change('#automationSettingsAccount', '3');
+    assert.equal(element('#settingsAppScope').hidden, true);
+    await click('#btnLoginPokeIdle');
+    assert.deepEqual(calls.at(-1), { action: 'login-pokeidle', account: 3, payload: { interactive: true } });
+    await click('#btnSettingsMobile');
+    assert.equal(element('#automationSettings').open, false);
+    assert.equal(element('#mobileSyncModal').classList.contains('hidden'), false);
+});
+
+test('Aparência altera o tema do Hub e cor de destaque se aplica apenas à conta em edição', async (t) => {
+    const { window, element, click, change } = await mountHub(t);
+    await click('#btnSettings');
+    await click('[data-settings-tab="appearance"]');
+    await click('[data-theme-pick="grafite"]');
+    assert.equal(window.nexoIcons.getTheme(), 'grafite');
+    assert.equal(element('[data-theme-pick="grafite"]').getAttribute('aria-checked'), 'true');
+
+    await click('[data-settings-tab="accent"]');
+    await change('#automationSettingsAccount', '2');
+    const activeAccent = window.nexoIcons.accountAccent(1);
+    await click('[data-accent-pick="rosa"]');
+    assert.equal(window.nexoIcons.accountAccent(2), 'rosa');
+    assert.equal(window.nexoIcons.accountAccent(1), activeAccent);
+    assert.equal(element('.acc-tab.active').dataset.acc, '1');
+});
+
+test('Visão geral e Grade mostram o mesmo resumo de hunt, Pokémon e objetivo para a conta', async (t) => {
+    const fixture = savedAccounts();
+    fixture[1].status = 'connected';
+    fixture[1].trainer.huntName = 'Rota 7';
+    fixture[1].activePokemon = { speciesId: 25, name: 'Pikachu', level: 31 };
+    fixture[1].collection = { mode: 'topcatch' };
+    fixture[1].stats = { captures: 18 };
+    const { element, click } = await mountHub(t, fixture);
+    const summary = element('#overviewSummary');
+    const summaryValues = Array.from(summary.querySelectorAll('dd'), (term) => term.textContent);
+    assert.deepEqual(summaryValues, ['Farmando', 'Rota 7', 'Pikachu · Nv 31', '18 capturas na sessão']);
+    await click('[data-view="grid"]');
+    const gradeSummary = element('#stageLive-1 .sl-account-summary');
+    assert.equal(gradeSummary.textContent, summary.textContent);
+});
+
+test('controles de mover reordenam os cartões e os transferem entre colunas', async (t) => {
+    const { element, click, change } = await mountHub(t);
+    const overview = element('#tab-overview');
+    const cardSelector = '#tab-overview > [data-card="poke"]';
+    const card = element(cardSelector);
+    const currentOrder = () => Array.from(overview.querySelectorAll(':scope > [data-card]'), (item) => item.dataset.card);
+    assert.equal(currentOrder()[0], 'poke');
+    await click(`${cardSelector} .card-move summary`);
+    await click(`${cardSelector} [data-card-act="down"]`);
+    assert.equal(currentOrder()[1], 'poke');
+    await click(`${cardSelector} [data-card-act="up"]`);
+    assert.equal(currentOrder()[0], 'poke');
+
+    await click('[data-view="panel-only"]');
+    const column = element(`${cardSelector} [data-card-column]`);
+    assert.equal(column.hidden, false);
+    await change(`${cardSelector} [data-card-column]`, 'activity');
+    assert.ok(card.closest('.dock-extra-cards'));
+    assert.equal(column.value, 'activity');
+    await change('.dock-extra-cards [data-card="poke"] [data-card-column]', 'overview');
+    assert.equal(card.parentElement, overview);
+});
+
+test('Configurações devolve à coluna de Atividade o cartão de preferências que foi movido', async (t) => {
+    const { element, click, change } = await mountHub(t);
+    await click('[data-view="panel-only"]');
+    const prefs = element('#tab-automation [data-card="prefs"]');
+    await change('#tab-automation [data-card="prefs"] [data-card-column]', 'activity');
+    assert.ok(prefs.closest('.dock-extra-cards'));
+
+    await click('#btnSettings');
+    await click('[data-settings-group="purchases"]');
+    assert.equal(prefs.parentElement, element('#automationSettingsBody'));
+    await click('#automationSettings button[aria-label="Fechar configurações"]');
+    assert.ok(prefs.closest('.dock-extra-cards'));
+    assert.equal(prefs.querySelector('[data-card-column]').value, 'activity');
+});

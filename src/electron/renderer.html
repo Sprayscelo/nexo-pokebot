@@ -18,7 +18,7 @@
       </div>
 
       <nav class="account-tabs" id="accountTabs" aria-label="Contas">
-        <button type="button" class="acc-tab active" data-acc="1" draggable="true" aria-label="Conta 1">
+        <button type="button" class="acc-tab active" data-acc="1" draggable="true" aria-label="Conta 1" aria-pressed="true">
           <span class="acc-num">1</span>
           <span class="acc-avatar"><img class="acc-sprite" id="tabSprite-1" alt="" hidden /><span class="acc-dot" id="dot-1"></span></span>
           <span class="acc-meta">
@@ -27,7 +27,7 @@
           </span>
           <span class="acc-audio" id="tabAudio-1" role="button" hidden></span>
         </button>
-        <button type="button" class="acc-tab" data-acc="2" draggable="true" aria-label="Conta 2">
+        <button type="button" class="acc-tab" data-acc="2" draggable="true" aria-label="Conta 2" aria-pressed="false">
           <span class="acc-num">2</span>
           <span class="acc-avatar"><img class="acc-sprite" id="tabSprite-2" alt="" hidden /><span class="acc-dot" id="dot-2"></span></span>
           <span class="acc-meta">
@@ -36,7 +36,7 @@
           </span>
           <span class="acc-audio" id="tabAudio-2" role="button" hidden></span>
         </button>
-        <button type="button" class="acc-tab" data-acc="3" draggable="true" aria-label="Conta 3">
+        <button type="button" class="acc-tab" data-acc="3" draggable="true" aria-label="Conta 3" aria-pressed="false">
           <span class="acc-num">3</span>
           <span class="acc-avatar"><img class="acc-sprite" id="tabSprite-3" alt="" hidden /><span class="acc-dot" id="dot-3"></span></span>
           <span class="acc-meta">
@@ -45,7 +45,7 @@
           </span>
           <span class="acc-audio" id="tabAudio-3" role="button" hidden></span>
         </button>
-        <button type="button" class="acc-tab" data-acc="4" draggable="true" aria-label="Conta 4">
+        <button type="button" class="acc-tab" data-acc="4" draggable="true" aria-label="Conta 4" aria-pressed="false">
           <span class="acc-num">4</span>
           <span class="acc-avatar"><img class="acc-sprite" id="tabSprite-4" alt="" hidden /><span class="acc-dot" id="dot-4"></span></span>
           <span class="acc-meta">
@@ -57,7 +57,8 @@
       </nav>
 
       <div class="top-actions">
-        <button type="button" class="btn sm eco-btn" id="btnAllHeadless" title="Fecha todos os jogos embutidos e mantém as contas farmando em Headless (~90% menos RAM/CPU)" data-icon="leaf">Modo Eco</button>
+        <button type="button" class="btn sm settings-trigger" id="btnSettings" data-open-settings="automation" data-icon="sliders" aria-haspopup="dialog" aria-controls="automationSettings">Configurações</button>
+        <button type="button" class="btn sm eco-btn" id="btnAllHeadless" aria-haspopup="dialog" aria-label="Modo Eco" title="Mover jogos abertos para o modo Eco" data-icon="leaf">Modo Eco</button>
         <button type="button" class="btn sm mobile-sync-btn" id="btnMobileSync" title="Rodar no celular Android (Termux + Sincronização Wi-Fi com QR Code)">Celular</button>
         <div class="bell-wrap" id="bellWrap">
           <button type="button" class="top-icon" id="btnBell" aria-expanded="false" aria-controls="bellPopover" aria-label="Notificações" title="Notificações (tecla B)" data-icon="bell"><span class="bell-count hidden" id="bellCount">0</span></button>
@@ -123,10 +124,12 @@
         <div class="more-wrap" id="moreWrap">
           <button type="button" class="top-icon" id="btnMore" aria-expanded="false" aria-controls="moreMenu" aria-label="Mais opções" title="Mais opções" data-icon="more"></button>
           <div class="top-popover more-menu hidden" id="moreMenu" role="menu" aria-label="Mais opções">
-            <div class="menu-sec">
-              <button type="button" class="btn sm" id="btnAutomationSettings" aria-haspopup="dialog">Configurações de automação</button>
+            <div class="menu-sec menu-items">
+              <button type="button" class="menu-item" role="menuitem" id="btnAutomationSettings" data-open-settings="automation" data-icon="sliders" aria-haspopup="dialog">Configurações de automação</button>
+              <button type="button" class="menu-item" role="menuitem" data-open-settings="appearance" data-icon="palette" aria-haspopup="dialog">Aparência</button>
+              <button type="button" class="menu-item" role="menuitem" data-open-settings="display" data-icon="layout" aria-haspopup="dialog">Exibição</button>
             </div>
-            <div class="menu-sec">
+            <div class="menu-sec hidden" id="settingsTheme">
               <div class="menu-label" data-icon="palette">Tema</div>
               <div class="swatch-row" id="themeSwatches" role="radiogroup" aria-label="Tema">
                 <button type="button" class="swatch theme-sw" data-theme-pick="marinho" role="radio" title="Tema Marinho" aria-label="Tema Marinho">Marinho</button>
@@ -136,6 +139,8 @@
                 <button type="button" class="swatch theme-sw" data-theme-pick="indigo" role="radio" title="Tema Índigo" aria-label="Tema Índigo">Índigo</button>
                 <button type="button" class="swatch theme-sw" data-theme-pick="floresta" role="radio" title="Tema Floresta" aria-label="Tema Floresta">Floresta</button>
               </div>
+            </div>
+            <div class="menu-sec hidden" id="settingsAccent">
               <div class="menu-label accent-acc-label">Cor da <b id="accentAccName">Conta 1</b><button type="button" class="link-btn" id="btnAccentAll" title="Aplica esta cor a todas as contas">Usar em todas</button></div>
               <div class="swatch-row" id="accentSwatches" role="radiogroup" aria-label="Cor de destaque da conta">
                 <button type="button" class="swatch accent-sw" data-accent-pick="azul" role="radio" title="Azul" aria-label="Destaque azul"></button>
@@ -146,7 +151,7 @@
                 <button type="button" class="swatch accent-sw" data-accent-pick="laranja" role="radio" title="Laranja" aria-label="Destaque laranja"></button>
               </div>
             </div>
-            <div class="menu-sec">
+            <div class="menu-sec hidden" id="settingsBackdrop">
               <div class="menu-label" data-icon="sparkles">Fundo</div>
               <div class="bg-grid" id="bgSwatches" role="radiogroup" aria-label="Fundo">
                 <button type="button" class="bg-sw" data-bg-pick="liso" role="radio" title="Liso: só as cores do tema">Liso</button>
@@ -191,7 +196,7 @@
               </div>
               <div class="menu-hint">O fundo combina com o tema acima e continua sempre escuro.</div>
             </div>
-            <div class="menu-sec">
+            <div class="menu-sec hidden" id="settingsDisplay">
               <div class="menu-label" data-icon="hud">Barra sobre o jogo</div>
               <div class="mini-seg" id="hudPosSeg" role="radiogroup" aria-label="Posição da barra sobre o jogo">
                 <button type="button" data-hud-pos="top" role="radio">Em cima</button>
@@ -220,15 +225,19 @@
                 <button type="button" data-wv-layout="desktop" role="radio" title="Mantém o layout de PC; telas estreitas podem rolar na horizontal">Layout de PC</button>
                 <button type="button" data-wv-layout="mobile" role="radio" title="Mantém o layout de celular com a escala selecionada">Layout de celular</button>
               </div>
-              <div class="menu-label" data-icon="bell" style="margin-top:8px;">Avisos flutuantes (Hub)</div>
+            </div>
+            <div class="menu-sec hidden" id="settingsToast">
+              <div class="menu-label" data-icon="bell">Avisos flutuantes no Hub</div>
+              <label class="toast-toggle"><input type="checkbox" id="cToastEnabled" checked /> Exibir avisos no Hub</label>
               <div class="mini-seg" id="toastPosSeg" role="radiogroup" aria-label="Posição dos avisos flutuantes">
                 <button type="button" data-toast-pos="top-right" role="radio">Topo dir.</button>
                 <button type="button" data-toast-pos="top-center" role="radio">Topo centro</button>
                 <button type="button" data-toast-pos="bottom-right" role="radio">Base dir.</button>
                 <button type="button" data-toast-pos="off" role="radio">Desligados</button>
               </div>
+              <label class="toggle-item" id="settingsServerShiny"><input type="checkbox" id="cNotifyServerShiny" checked /> Notificar Shiny no servidor</label>
             </div>
-            <div class="menu-sec">
+            <div class="menu-sec hidden" id="settingsLayouts">
               <div class="menu-label" data-icon="layout">Layouts salvos</div>
               <div class="layout-row">
                 <select id="layoutSelect" aria-label="Layout salvo"><option value="">Escolha um layout</option></select>
@@ -254,12 +263,18 @@
 
     <!-- Barra de janelas: tudo que muda o jeito de ver as contas fica junto, do lado esquerdo -->
     <div class="window-bar" id="windowBar">
-      <div class="segmented" role="group" aria-label="Modo de exibição">
-        <button type="button" class="seg-btn active" data-view="split" title="Painel ao lado do jogo (tecla S)" data-icon="split"><span class="seg-label">Painel + Jogo</span></button>
-        <button type="button" class="seg-btn" data-view="grid" title="As 4 telas do jogo em grade (tecla G)" data-icon="grid"><span class="seg-label">Grade</span></button>
-        <button type="button" class="seg-btn" data-view="panel-only" title="Só o painel, em colunas que você monta (tecla P)" data-icon="columns"><span class="seg-label">Só Painel</span></button>
-        <button type="button" class="seg-btn" data-view="panels-grid" title="As 4 contas em cartões lado a lado, sem abrir o jogo (tecla C)" data-icon="cards"><span class="seg-label">Painéis</span></button>
+      <div class="segmented view-mode-buttons" role="group" aria-label="Modo de exibição">
+        <button type="button" class="seg-btn active" data-view="split" aria-pressed="true" title="Painel ao lado do jogo (tecla S)" data-icon="split"><span class="seg-label">Painel + Jogo</span></button>
+        <button type="button" class="seg-btn" data-view="grid" aria-pressed="false" title="As 4 telas do jogo em grade (tecla G)" data-icon="grid"><span class="seg-label">Grade</span></button>
+        <button type="button" class="seg-btn" data-view="panel-only" aria-pressed="false" title="Colunas personalizáveis da conta (tecla P)" data-icon="columns"><span class="seg-label">Painel da conta</span></button>
+        <button type="button" class="seg-btn" data-view="panels-grid" aria-pressed="false" title="As 4 contas em cartões lado a lado (tecla C)" data-icon="cards"><span class="seg-label">Resumo das contas</span></button>
       </div>
+      <select id="viewModeSelect" class="view-mode-select" aria-label="Modo de exibição">
+        <option value="split">Painel + Jogo</option>
+        <option value="grid">Grade</option>
+        <option value="panel-only">Painel da conta</option>
+        <option value="panels-grid">Resumo das contas</option>
+      </select>
 
       <div class="wb-group" data-wb="split" role="group" aria-label="Posição da sidebar">
         <span class="grid-tb-label">Sidebar</span>
@@ -369,6 +384,7 @@
           <!-- VISÃO GERAL -->
           <div id="tab-overview" class="tab-panel">
             <div class="mode-warn-banner hidden" id="modeWarnBanner" role="alert"></div>
+            <dl class="overview-summary" id="overviewSummary" aria-label="Resumo da conta"></dl>
             <div class="card" data-card="poke">
               <h3>Pokémon ativo e hunt</h3>
               <div class="poke-row">
@@ -409,6 +425,16 @@
                 <div class="bestiary-box hidden" id="bestiaryBox"></div>
               </div>
               <div class="incubator-box hidden" id="incubatorBox"></div>
+              <div class="hunt-row">
+                <input type="text" id="huntSelect" list="huntOptions" autocomplete="off" spellcheck="false" placeholder="Buscar hunt" aria-label="Buscar hunt por nome" />
+                <datalist id="huntOptions"></datalist>
+                <button type="button" class="btn" id="btnChangeHunt">Trocar hunt</button>
+                <button type="button" class="btn center-btn" id="btnGoCenter" title="Ir para o Centro Médico (disponível ao sair de combate, mesma contagem da troca de hunt)">Centro Médico</button>
+              </div>
+              <div class="pending-hunt-bar hidden" id="pendingHuntBar">
+                <span id="pendingHuntText"></span>
+                <button type="button" class="btn sm" id="btnCancelPendingHunt">Cancelar</button>
+              </div>
             </div>
 
             <div class="card" data-card="buffs" id="ovBuffsCard">
@@ -496,6 +522,16 @@
             <div class="card" data-card="inv">
               <h3>Mochila</h3>
               <div class="inv-grid" id="invGrid"></div>
+              <details class="util-acc">
+                <summary>Descartar item</summary>
+                <div class="util-acc-body">
+                  <div class="util-inline-grp">
+                    <input type="text" id="bagDiscardId" placeholder="ID do item" aria-label="ID do item para descartar" />
+                    <input type="number" id="bagDiscardQty" min="1" value="1" placeholder="Qtd" aria-label="Quantidade para descartar" />
+                    <button type="button" class="btn sm danger" id="btnBagDiscard">Descartar item</button>
+                  </div>
+                </div>
+              </details>
             </div>
 
             <div class="card" data-card="quick">
@@ -531,8 +567,8 @@
           <div id="tab-automation" class="tab-panel hidden">
             <div class="cfg-scope-bar" id="cfgScopeBar">
               <span class="scope-badge acc" id="cfgScopeBadge" data-icon="user">Só a Conta 1</span>
-              <span class="scope-hint">Rotinas e preferências valem para a conta escolhida no topo. Salva sozinho a cada mudança.</span>
-              <button type="button" class="btn sm" id="btnCopyCfg" title="Copia rotinas e preferências desta conta para as outras três" data-icon="copy">Copiar para as outras contas</button>
+              <span class="scope-hint">As alterações são salvas automaticamente.</span>
+              <button type="button" class="btn sm" id="btnCopyCfg" aria-haspopup="dialog" data-icon="copy">Copiar para outras contas</button>
             </div>
             <div class="card" id="presetsCard" data-card="presets">
               <h3>Perfis de Farm (Presets)</h3>
@@ -550,16 +586,6 @@
             </div>
             <div class="card" data-card="hunt">
               <h3>Hunt e objetivo</h3>
-              <div class="hunt-row">
-                <input type="text" id="huntSelect" list="huntOptions" autocomplete="off" spellcheck="false" placeholder="Buscar hunt" aria-label="Buscar hunt por nome" />
-                <datalist id="huntOptions"></datalist>
-                <button type="button" class="btn" id="btnChangeHunt">Trocar hunt</button>
-                <button type="button" class="btn center-btn" id="btnGoCenter" title="Ir para o Centro Médico (disponível ao sair de combate, mesma contagem da troca de hunt)">Centro Médico</button>
-              </div>
-              <div class="pending-hunt-bar hidden" id="pendingHuntBar">
-                <span id="pendingHuntText"></span>
-                <button type="button" class="btn sm" id="btnCancelPendingHunt">Cancelar</button>
-              </div>
               <div class="cfg-group-title">Objetivo de coleção</div>
               <div class="col-mode-row" id="colModeRow" role="group" aria-label="Objetivo de farm">
                 <button type="button" class="col-mode-btn active" data-col-mode="off">Normal</button>
@@ -936,13 +962,6 @@
                     <button type="button" class="btn sm teal" id="btnOferendaAll">Oferenda Tudo</button>
                     <button type="button" class="btn sm" id="btnOferendaProtected">Oferenda Protegidos</button>
                     <button type="button" class="btn sm" id="btnEscapeRope">Escape Rope</button>
-                  </div>
-                  <div class="util-act-row" style="margin-top:6px;">
-                    <div class="util-inline-grp">
-                      <input type="text" id="bagDiscardId" placeholder="ID do item" aria-label="ID do item para descartar" />
-                      <input type="number" id="bagDiscardQty" min="1" value="1" placeholder="Qtd" aria-label="Quantidade para descartar" />
-                      <button type="button" class="btn sm danger" id="btnBagDiscard">Descartar Item</button>
-                    </div>
                   </div>
                 </div>
               </details>
@@ -1399,7 +1418,6 @@
                 <div class="toggle-list" style="margin-top:6px;">
                   <label class="toggle-item"><input type="checkbox" id="cNotifyDropCommon" /> Notificar também drops comuns das categorias marcadas</label>
                   <label class="toggle-item"><input type="checkbox" id="cNotifyNewSpecies" checked /> Notificar capturas de espécie nova (Pokédex / Top Catch)</label>
-                  <label class="toggle-item"><input type="checkbox" id="cNotifyServerShiny" checked /> Notificar Shiny no servidor (clique abre o card do drop)</label>
                 </div>
                 <div class="field" style="margin-top:6px;">
                   <label for="cNotifyDropAllow">Sempre notificar estes itens (separados por vírgula)</label>
@@ -1411,7 +1429,7 @@
 
           <!-- CONEXÕES -->
           <div id="tab-connections" class="tab-panel hidden">
-            <div class="card" data-card="conn">
+            <div class="card" id="settingsConnections" data-card="conn">
               <h3>Contas vinculadas</h3>
               <div class="field" style="margin-bottom:8px;">
                 <label for="cBrowserProfile">Perfil externo do Chrome, Edge ou Brave (opcional)</label>
@@ -1435,6 +1453,7 @@
                 <button type="button" class="btn sm" id="btnReloadSess">Recarregar sessão</button>
                 <button type="button" class="btn sm danger" id="btnClearWebview">Limpar cache embutido</button>
               </div>
+              <p class="hint-text" id="settingsConnectionStatus" role="status"></p>
 
               <div class="inline-dialog hidden" id="importLiveBox">
                 <div class="hint-text" style="margin-bottom:6px;">F12 -> Application -> Cookies: cole auth-token (twitch.tv) e/ou session_token (kick.com):</div>
@@ -1495,7 +1514,7 @@
             <div class="card" data-card="activityLog">
               <div class="activity-head">
                 <h3>Registro de eventos</h3>
-                <label class="toast-toggle"><input type="checkbox" id="cToastEnabled" checked /> Avisos no Hub</label>
+                <button type="button" class="link-btn" data-open-settings="notifications" aria-haspopup="dialog">Configurar notificações</button>
               </div>
               <div class="log-view" id="logViewMain" data-log-view="main"></div>
               <div class="log-box hidden" id="logBox"></div>
@@ -1522,6 +1541,7 @@
               <button type="button" class="btn sm" data-slot-act="summary" data-slot="1" title="Mostrar ou ocultar o resumo desta conta">Resumo</button>
               <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="1" id="slotAudio-1" hidden>Mudo</button>
               <button type="button" class="btn sm icon-btn grid-only" data-slot-act="focus" data-slot="1" title="Focar nesta conta" aria-label="Focar na Conta 1" data-icon="crosshair"></button>
+              <button type="button" class="btn sm icon-btn grid-only" data-open-settings="automation" data-settings-account="1" title="Configurar conta" aria-label="Configurar Conta 1" data-icon="sliders"></button>
               <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="1" title="Escala da interface do jogo (clique para alternar: Auto, 50, 60, 70, 80, 100%)" aria-label="Escala da interface do jogo da Conta 1" hidden>70%</button>
               <button type="button" class="btn sm icon-btn" data-slot-act="reload" data-slot="1" title="Recarregar o jogo" aria-label="Recarregar o jogo da Conta 1" data-icon="refresh" hidden></button>
               <button type="button" class="btn sm teal grid-only" data-slot-act="toggle" data-slot="1">Abrir no Embutido</button>
@@ -1537,7 +1557,8 @@
                 <div class="wv-placeholder-sub" id="phSub-1">Use Abrir no Embutido para jogar/logar aqui dentro ou Iniciar Headless para farmar em 2º plano.</div>
                 <div class="wv-placeholder-stats" id="phStats-1"></div>
                 <div class="wv-placeholder-btns">
-                  <button type="button" class="btn primary" data-slot-act="headless" data-slot="1">Iniciar Headless</button>
+                  <button type="button" class="btn primary" data-slot-act="primary" data-slot="1">Conectar conta</button>
+                  <button type="button" class="btn" data-slot-act="game" data-slot="1" hidden>Abrir jogo</button>
                 </div>
               </div>
             </div>
@@ -1558,6 +1579,7 @@
               <button type="button" class="btn sm" data-slot-act="summary" data-slot="2" title="Mostrar ou ocultar o resumo desta conta">Resumo</button>
               <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="2" id="slotAudio-2" hidden>Mudo</button>
               <button type="button" class="btn sm icon-btn grid-only" data-slot-act="focus" data-slot="2" title="Focar nesta conta" aria-label="Focar na Conta 2" data-icon="crosshair"></button>
+              <button type="button" class="btn sm icon-btn grid-only" data-open-settings="automation" data-settings-account="2" title="Configurar conta" aria-label="Configurar Conta 2" data-icon="sliders"></button>
               <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="2" title="Escala da interface do jogo (clique para alternar: Auto, 50, 60, 70, 80, 100%)" aria-label="Escala da interface do jogo da Conta 2" hidden>70%</button>
               <button type="button" class="btn sm icon-btn" data-slot-act="reload" data-slot="2" title="Recarregar o jogo" aria-label="Recarregar o jogo da Conta 2" data-icon="refresh" hidden></button>
               <button type="button" class="btn sm teal grid-only" data-slot-act="toggle" data-slot="2">Abrir no Embutido</button>
@@ -1573,7 +1595,8 @@
                 <div class="wv-placeholder-sub" id="phSub-2">Use Abrir no Embutido para jogar/logar aqui dentro ou Iniciar Headless para farmar em 2º plano.</div>
                 <div class="wv-placeholder-stats" id="phStats-2"></div>
                 <div class="wv-placeholder-btns">
-                  <button type="button" class="btn primary" data-slot-act="headless" data-slot="2">Iniciar Headless</button>
+                  <button type="button" class="btn primary" data-slot-act="primary" data-slot="2">Conectar conta</button>
+                  <button type="button" class="btn" data-slot-act="game" data-slot="2" hidden>Abrir jogo</button>
                 </div>
               </div>
             </div>
@@ -1594,6 +1617,7 @@
               <button type="button" class="btn sm" data-slot-act="summary" data-slot="3" title="Mostrar ou ocultar o resumo desta conta">Resumo</button>
               <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="3" id="slotAudio-3" hidden>Mudo</button>
               <button type="button" class="btn sm icon-btn grid-only" data-slot-act="focus" data-slot="3" title="Focar nesta conta" aria-label="Focar na Conta 3" data-icon="crosshair"></button>
+              <button type="button" class="btn sm icon-btn grid-only" data-open-settings="automation" data-settings-account="3" title="Configurar conta" aria-label="Configurar Conta 3" data-icon="sliders"></button>
               <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="3" title="Escala da interface do jogo (clique para alternar: Auto, 50, 60, 70, 80, 100%)" aria-label="Escala da interface do jogo da Conta 3" hidden>70%</button>
               <button type="button" class="btn sm icon-btn" data-slot-act="reload" data-slot="3" title="Recarregar o jogo" aria-label="Recarregar o jogo da Conta 3" data-icon="refresh" hidden></button>
               <button type="button" class="btn sm teal grid-only" data-slot-act="toggle" data-slot="3">Abrir no Embutido</button>
@@ -1609,7 +1633,8 @@
                 <div class="wv-placeholder-sub" id="phSub-3">Use Abrir no Embutido para jogar/logar aqui dentro ou configure a conta na aba Conexões.</div>
                 <div class="wv-placeholder-stats" id="phStats-3"></div>
                 <div class="wv-placeholder-btns">
-                  <button type="button" class="btn primary" data-slot-act="headless" data-slot="3">Iniciar Headless</button>
+                  <button type="button" class="btn primary" data-slot-act="primary" data-slot="3">Conectar conta</button>
+                  <button type="button" class="btn" data-slot-act="game" data-slot="3" hidden>Abrir jogo</button>
                 </div>
               </div>
             </div>
@@ -1630,6 +1655,7 @@
               <button type="button" class="btn sm" data-slot-act="summary" data-slot="4" title="Mostrar ou ocultar o resumo desta conta">Resumo</button>
               <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="4" id="slotAudio-4" hidden>Mudo</button>
               <button type="button" class="btn sm icon-btn grid-only" data-slot-act="focus" data-slot="4" title="Focar nesta conta" aria-label="Focar na Conta 4" data-icon="crosshair"></button>
+              <button type="button" class="btn sm icon-btn grid-only" data-open-settings="automation" data-settings-account="4" title="Configurar conta" aria-label="Configurar Conta 4" data-icon="sliders"></button>
               <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="4" title="Escala da interface do jogo (clique para alternar: Auto, 50, 60, 70, 80, 100%)" aria-label="Escala da interface do jogo da Conta 4" hidden>70%</button>
               <button type="button" class="btn sm icon-btn" data-slot-act="reload" data-slot="4" title="Recarregar o jogo" aria-label="Recarregar o jogo da Conta 4" data-icon="refresh" hidden></button>
               <button type="button" class="btn sm teal grid-only" data-slot-act="toggle" data-slot="4">Abrir no Embutido</button>
@@ -1645,7 +1671,8 @@
                 <div class="wv-placeholder-sub" id="phSub-4">Use Abrir no Embutido para jogar/logar aqui dentro ou configure a conta na aba Conexões.</div>
                 <div class="wv-placeholder-stats" id="phStats-4"></div>
                 <div class="wv-placeholder-btns">
-                  <button type="button" class="btn primary" data-slot-act="headless" data-slot="4">Iniciar Headless</button>
+                  <button type="button" class="btn primary" data-slot-act="primary" data-slot="4">Conectar conta</button>
+                  <button type="button" class="btn" data-slot-act="game" data-slot="4" hidden>Abrir jogo</button>
                 </div>
               </div>
             </div>
@@ -1747,14 +1774,72 @@
       </div>
     </div>
   </div>
+  <dialog id="ecoConfirm" class="eco-confirm" aria-labelledby="ecoConfirmTitle">
+    <h2 id="ecoConfirmTitle">Modo Eco</h2>
+    <p id="ecoConfirmSummary"></p>
+    <ul id="ecoConfirmAccounts"></ul>
+    <form method="dialog" class="eco-confirm-actions">
+      <button type="submit" class="btn" id="btnCancelEco" autofocus>Cancelar</button>
+      <button type="button" class="btn primary" id="btnConfirmEco">Confirmar Modo Eco</button>
+    </form>
+  </dialog>
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
   <dialog id="automationSettings" class="automation-settings" aria-labelledby="automationSettingsTitle">
     <header class="automation-settings-head">
-      <h2 id="automationSettingsTitle">Configurações de automação</h2>
-      <select id="automationSettingsAccount" aria-label="Conta das automações"></select>
+      <h2 id="automationSettingsTitle">Configurações</h2>
+      <label class="settings-search"><span>Buscar configuração</span><input type="search" id="settingsSearch" placeholder="Ex.: reserva de gold" /></label>
       <form method="dialog"><button type="submit" class="btn sm" aria-label="Fechar configurações">Fechar</button></form>
     </header>
-    <div id="automationSettingsBody" class="automation-settings-body"></div>
+    <div class="settings-layout">
+      <nav class="settings-nav" aria-label="Seções de configurações">
+        <span>Aplicativo</span>
+        <button type="button" class="btn sm" data-settings-tab="appearance">Aparência</button>
+        <button type="button" class="btn sm" data-settings-tab="display">Exibição</button>
+        <button type="button" class="btn sm" data-settings-tab="notifications">Notificações</button>
+        <span>Conta</span>
+        <button type="button" class="btn sm" data-settings-tab="automation">Automação</button>
+        <button type="button" class="btn sm" data-settings-tab="drops">Drops e capturas</button>
+        <button type="button" class="btn sm" data-settings-tab="connections">Contas e conexões</button>
+        <button type="button" class="btn sm" data-settings-tab="accent">Cor da conta</button>
+      </nav>
+      <div class="settings-content">
+        <div class="settings-section-head">
+          <h3 id="settingsSectionTitle"></h3>
+          <label class="settings-account"><span>Editar conta</span><select id="automationSettingsAccount" aria-label="Conta das configurações"></select></label>
+          <span class="scope-badge all" id="settingsAppScope">Neste aplicativo</span>
+        </div>
+        <div class="settings-groups" id="settingsGroups" aria-label="Categorias de automação">
+          <button type="button" class="btn sm" data-settings-group="farm">Farm e captura</button>
+          <button type="button" class="btn sm" data-settings-group="purchases">Compras e limites</button>
+          <button type="button" class="btn sm" data-settings-group="routines">Rotinas</button>
+          <button type="button" class="btn sm" data-settings-group="lives">Lives</button>
+          <button type="button" class="btn sm" data-settings-group="profiles">Perfis</button>
+        </div>
+        <div class="settings-results" id="settingsResults" hidden></div>
+        <div id="automationSettingsBody" class="automation-settings-body"></div>
+        <div id="settingsParking" hidden>
+          <div class="card" id="settingsBellOptions"></div>
+          <div class="card" id="settingsMobile">
+            <h3>Celular</h3>
+            <p class="hint-text">Sincronização entre o PC e o Android para todas as contas.</p>
+            <button type="button" class="btn sm" id="btnSettingsMobile">Configurar celular</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="copyConfigDialog" class="automation-settings copy-settings" aria-labelledby="copyConfigTitle">
+    <form id="copyConfigForm">
+      <h2 id="copyConfigTitle">Copiar configurações</h2>
+      <p id="copyConfigSource"></p>
+      <p>Substitui rotinas, limites, objetivo de farm e preferências de lives nas contas escolhidas.</p>
+      <fieldset><legend>Contas de destino</legend><div id="copyConfigTargets"></div></fieldset>
+      <div role="status" id="copyConfigStatus" aria-live="polite"></div>
+      <div class="copy-settings-actions">
+        <button type="button" class="btn" id="btnCancelCfgCopy">Fechar</button>
+        <button type="submit" class="btn primary" id="btnConfirmCfgCopy" disabled>Copiar configurações</button>
+      </div>
+    </form>
   </dialog>
   <script src="game-viewport.js"></script>
   <script src="search-picker.js"></script>

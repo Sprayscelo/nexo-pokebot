@@ -19,7 +19,6 @@ let webviewPreloadUrl = '';
 let awakeEnabled = false;
 const webviews = new Map(); // account -> webview element
 const dirtyByAcc = { 1: false, 2: false, 3: false, 4: false };
-const lastProfileSigByAcc = {};
 let sharedHunts = [];
 let huntsLoading = false;
 let huntsPopulatedCount = 0;
@@ -298,7 +297,10 @@ async function openEmbeddedForAccount(acc) {
     if (!body) return;
 
     const res = await window.pokeHub.attachWebview(acc);
-    if (!res?.ok) return;
+    if (!res?.ok) {
+        showToast({ kind: 'error', title: `Conta ${acc}`, text: res?.error || 'Não foi possível abrir o jogo.', account: acc });
+        return;
+    }
 
     const wv = document.createElement('webview');
     wv.setAttribute('partition', `persist:conta${acc}`);
@@ -383,6 +385,8 @@ async function openEmbeddedForAccount(acc) {
 
 async function closeEmbeddedForAccount(acc, { startHeadless = false } = {}) {
     const wv = webviews.get(acc);
+    const res = await window.pokeHub.detachWebview(acc, { startHeadless });
+    if (!res?.ok) return res;
     wvZoomObservers.get(acc)?.disconnect();
     wvZoomObservers.delete(acc);
     if (wv) {
@@ -395,30 +399,44 @@ async function closeEmbeddedForAccount(acc, { startHeadless = false } = {}) {
     applySummaryLayout();
     const ph = $(`wv-ph-${acc}`);
     if (ph) ph.hidden = false;
-    const res = await window.pokeHub.detachWebview(acc, { startHeadless });
     if (res?.snapshots) {
         snapshots = res.snapshots;
         renderAll();
     } else {
         await pollSnapshots();
     }
+    return res;
 }
 
-async function closeAllEmbeddedToHeadless(targetMode = 'panel-only') {
-    const openAccs = [...webviews.keys()];
-    for (const acc of openAccs) {
-        const snap = snapshots[acc];
-        const hasSession = Boolean(snap?.session?.nick || (snap?.trainer?.nick && snap.trainer.nick !== '-'));
-        await closeEmbeddedForAccount(acc, { startHeadless: hasSession });
+function ecoAccounts() {
+    return [...webviews.keys()].map((acc) => ({
+        acc, startHeadless: !accountConnectionAction(snapshots[acc]) && snapshots[acc]?.status !== 'paused',
+    }));
+}
+
+async function closeAllEmbeddedToHeadless(accounts) {
+    const failed = [];
+    for (const { acc, startHeadless } of accounts) {
+        if (!webviews.has(acc)) continue;
+        if (pendingAccountActions.has(acc)) {
+            failed.push(acc);
+            continue;
+        }
+        pendingAccountActions.add(acc);
+        try {
+            const res = await closeEmbeddedForAccount(acc, { startHeadless });
+            if (!res?.ok) failed.push(acc);
+        } catch {
+            failed.push(acc);
+        } finally {
+            pendingAccountActions.delete(acc);
+        }
     }
-    setViewMode(targetMode, { skipAutoClose: true });
-    if (openAccs.length > 0) {
-        showToast({
-            kind: 'ok',
-            title: 'Modo Eco (Headless)',
-            text: 'Navegador fechado (~90% menos RAM e 0% GPU). Captura, lives e /hunt continuam 100% ativos.',
-        });
-    }
+    renderTopTabsAndSlots();
+    const message = failed.length ? `Falha na transição: ${failed.map((acc) => `Conta ${acc}`).join(', ')}.`
+        : 'Jogos embutidos fechados. Veja na barra o estado de cada conta.';
+    showToast({ kind: failed.length ? 'error' : 'ok', title: 'Modo Eco', text: message });
+    return message;
 }
 
 let accountRenderPending = false;
@@ -429,6 +447,7 @@ function selectAccount(acc) {
     for (const id of ACCOUNTS) {
         const tab = document.querySelector(`.acc-tab[data-acc="${id}"]`);
         tab?.classList.toggle('active', id === acc);
+        tab?.setAttribute('aria-pressed', String(id === acc));
         $(`wv-slot-${id}`)?.classList.toggle('slot-active', id === acc);
     }
     lastRenderedAccount = 0;
@@ -1274,6 +1293,7 @@ const PANEL_CARD_HTML = `
     <button type="button" class="btn sm" data-pc-act="run"></button>
     <button type="button" class="btn sm" data-pc-act="panel">Painel completo</button>
     <button type="button" class="btn sm teal" data-pc-act="game">Abrir jogo</button>
+    <button type="button" class="btn sm" data-open-settings="automation">Configurar conta</button>
   </div>`;
 
 function renderPanelsGrid() {
@@ -1288,6 +1308,7 @@ function renderPanelsGrid() {
             setClass(card, 'pcard');
             card.dataset.acc = String(acc);
             card.innerHTML = PANEL_CARD_HTML;
+            card.querySelector('[data-open-settings]').dataset.settingsAccount = String(acc);
             return card;
         }));
     }
@@ -1361,7 +1382,7 @@ function renderPanelsGrid() {
 
         const running = RUNNING_STATUSES.includes(status);
         const runBtn = card.querySelector('[data-pc-act="run"]');
-        setText(runBtn, running ? 'Pausar' : status === 'paused' ? 'Retomar Headless' : 'Iniciar Headless');
+        setText(runBtn, running ? 'Pausar' : accountConnectionAction(s)?.label || (status === 'paused' ? 'Retomar farm' : 'Iniciar farm'));
         setClass(runBtn, running ? 'btn sm' : 'btn sm primary');
     }
 }
@@ -1382,14 +1403,80 @@ async function handlePanelCardAction(acc, act) {
         selectAccount(acc);
     } else if (act === 'run') {
         const running = RUNNING_STATUSES.includes(snapshots[acc]?.status);
-        await sendAction(running ? 'pause' : 'start', {}, acc);
+        if (!running) await runAccountAction(acc, accountConnectionAction(snapshots[acc])?.action || 'start');
+        else await runAccountAction(acc, 'pause');
     } else if (act === 'panel') {
         selectAccount(acc);
         setViewMode('panel-only');
     } else if (act === 'game') {
         selectAccount(acc);
         setViewMode('split');
-        await openEmbeddedForAccount(acc);
+        await runAccountAction(acc, 'game');
+    }
+}
+
+function accountConnectionAction(snapshot) {
+    if ((snapshot?.session?.exp > 0 && snapshot.session.exp * 1000 <= Date.now())
+        || snapshot?.modeWarnings?.some((warning) => warning.code === 'session-expired' || warning.code === 'session-unreadable')
+        || (snapshot?.status === 'error' && /sess(?:ão|ao).*(?:expirad|inv[aá]lid)|token.*expirad/i.test(snapshot.lastError || ''))) {
+        return { label: 'Reconectar', action: 'login-pokeidle' };
+    }
+    if (!snapshot?.session) return { label: 'Conectar conta', action: 'login-pokeidle' };
+    return null;
+}
+
+const pendingAccountActions = new Set();
+async function runAccountAction(acc, action) {
+    if (pendingAccountActions.has(acc)) return;
+    pendingAccountActions.add(acc);
+    try {
+        if (action === 'game') return await openEmbeddedForAccount(acc);
+        if (action === 'eco') {
+            const result = await closeEmbeddedForAccount(acc, { startHeadless: true });
+            if (!result?.ok) throw new Error(result?.error || 'Falha ao ativar o modo Eco.');
+            return;
+        }
+        if (action === 'pause' && webviews.has(acc)) {
+            const result = await closeEmbeddedForAccount(acc);
+            if (!result?.ok) throw new Error(result?.error || 'Falha ao fechar o jogo embutido.');
+        }
+        const payload = action === 'login-pokeidle' ? { interactive: true } : {};
+        const result = await sendAction(action, payload, acc);
+        if (!result?.ok) throw new Error(result?.error || 'Não foi possível concluir a ação.');
+    } catch (error) {
+        showToast({ kind: 'error', title: `Conta ${acc}`, text: error.message, account: acc });
+    } finally {
+        pendingAccountActions.delete(acc);
+        renderTopTabsAndSlots();
+    }
+}
+
+function renderAccountSummary(host, snapshot = {}) {
+    if (!host) return;
+    const state = snapshot.status || 'disconnected';
+    const stats = snapshot.stats || {};
+    const objective = snapshot.collection?.mode || snapshot.config?.farmObjective;
+    const guide = snapshot.config?.huntGuideMetric;
+    let metric = ['XP por hora', fmtNum(stats.xpPerHour)];
+    if (objective === 'pokedex') metric = ['Pokédex', 'Completar espécies'];
+    else if (objective === 'topcatch') metric = ['Top Catch', snapshot.collection?.topCatch?.loaded
+        ? `${fmtNum(snapshot.collection.topCatch.count)} espécies na semana` : `${fmtNum(stats.captures)} capturas na sessão`];
+    else if (objective === 'bestiary') metric = ['Bestiário', `${fmtNum(stats.kills)} abates na sessão`];
+    else if (objective === 'team-pvp') metric = ['Time PvP', snapshot.collection?.targetName || 'Preparando equipe'];
+    else if (guide === 'ouro') metric = ['Lucro por hora', `${fmtNum(stats.netGoldPerHour ?? stats.goldPerHour)} gold`];
+    else if (guide === 'shiny') metric = ['Shinies na sessão', fmtNum(stats.shiniesCaptured)];
+    const pokemon = snapshot.activePokemon;
+    const hunt = snapshot.trainer?.huntName;
+    const entries = [
+        ['Status', STATUS_LABELS[state] || state],
+        ['Hunt atual', hunt && hunt !== '-' ? hunt : 'Sem hunt'],
+        ['Pokémon ativo', pokemon ? `${pokemon.name} · Nv ${pokemon.level}` : 'Aguardando Pokémon'],
+        metric,
+    ];
+    const content = entries.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('');
+    if (host.dataset.content !== content) {
+        host.dataset.content = content;
+        host.innerHTML = content;
     }
 }
 
@@ -1713,23 +1800,24 @@ async function initSoundControls() {
         if (!btn) return;
         const cat = btn.dataset.notifyDropCat;
         if (!cat) return;
-        const cur = new Set(snapshots[activeAccount]?.config?.dropNotifyCategories || ['outland', 'unova', 'boss', 'other']);
+        const acc = configAccount();
+        const cur = new Set(snapshots[acc]?.config?.dropNotifyCategories || ['outland', 'unova', 'boss', 'other']);
         if (cur.has(cat)) cur.delete(cat);
         else cur.add(cat);
-        await sendAction('set-config', { config: { dropNotifyCategories: [...cur] } });
+        await sendAction('set-config', { config: { dropNotifyCategories: [...cur] } }, acc);
     });
     $('cNotifyDropCommon')?.addEventListener('change', async (ev) => {
-        await sendAction('set-config', { config: { dropNotifyCommon: ev.target.checked } });
+        await sendAction('set-config', { config: { dropNotifyCommon: ev.target.checked } }, configAccount());
     });
     $('cNotifyNewSpecies')?.addEventListener('change', async (ev) => {
-        await sendAction('set-config', { config: { notifyCatchNewSpecies: ev.target.checked } });
+        await sendAction('set-config', { config: { notifyCatchNewSpecies: ev.target.checked } }, configAccount());
     });
     $('cNotifyDropAllow')?.addEventListener('change', async (ev) => {
         const items = String(ev.target.value || '')
             .split(/[,;\n]+/)
             .map((s) => s.trim())
             .filter(Boolean);
-        await sendAction('set-config', { config: { dropNotifyAllowItems: items } });
+        await sendAction('set-config', { config: { dropNotifyAllowItems: items } }, configAccount());
     });
     $('btnCloseShinyInspect')?.addEventListener('click', () => closeShinyInspectCard());
     $('shinyInspectModal')?.addEventListener('click', (ev) => {
@@ -1879,18 +1967,18 @@ function initGridControls() {
     renderGridToolbar();
 }
 
-function setViewMode(mode, { skipAutoClose = false } = {}) {
+function setViewMode(mode) {
     viewMode = mode;
     hubHook('onViewMode', mode);
     const ws = $('workspace');
     ws.classList.remove('mode-split', 'mode-grid', 'mode-panel-only', 'mode-panels-grid');
     ws.classList.add(`mode-${mode}`);
     document.querySelectorAll('.seg-btn').forEach((b) => {
-        b.classList.toggle('active', b.dataset.view === mode);
+        const selected = b.dataset.view === mode;
+        b.classList.toggle('active', selected);
+        b.setAttribute('aria-pressed', String(selected));
     });
-    if ((mode === 'panel-only' || mode === 'panels-grid') && !skipAutoClose && webviews.size > 0) {
-        void closeAllEmbeddedToHeadless(mode);
-    }
+    if ($('viewModeSelect')) $('viewModeSelect').value = mode;
     applySplitDock();
     applyGridLayout();
     applySummaryLayout();
@@ -1975,10 +2063,11 @@ async function claimTwitchChest(channel, acc = activeAccount, btn = null) {
 }
 
 function setConfigDirty(dirty) {
-    dirtyByAcc[activeAccount] = dirty;
+    const acc = configAccount();
+    dirtyByAcc[acc] = dirty;
     $('btnSaveCfg').disabled = !dirty;
     const hint = $('cfgHint');
-    if (hubHook('onConfigDirty', dirty) === true) return;
+    if (hubHook('onConfigDirty', dirty, acc) === true) return;
     setText(hint, dirty ? 'Alterações pendentes' : '');
     setClass(hint, dirty ? 'hint-text dirty' : 'hint-text');
 }
@@ -2006,9 +2095,9 @@ function formatBonusMins(mins) {
 /** Campo vazio = o servidor usa 35% do alvo. */
 function readMinField(id) {
     const raw = String($(id)?.value ?? '').trim();
-    if (!raw) return undefined;
+    if (!raw) return null;
     const n = Math.floor(Number(raw));
-    return Number.isFinite(n) && n >= 1 ? n : undefined;
+    return Number.isFinite(n) && n >= 1 ? n : null;
 }
 
 function readConfigForm() {
@@ -2089,21 +2178,21 @@ function readConfigForm() {
 async function applyConfigTo(acc, config) {
     const res = await sendAction('set-config', { config }, acc);
     const wv = webviews.get(acc);
-    if (wv && 'caidosEnabled' in config) {
+    if (res?.ok && wv && 'caidosEnabled' in config) {
         wv.executeJavaScript(`window.__pbSetNeedCampoFeed && window.__pbSetNeedCampoFeed(${JSON.stringify(Boolean(config.caidosEnabled))})`).catch(() => {});
     }
-    if (wv && 'sniperHideLotteryPopup' in config) {
+    if (res?.ok && wv && 'sniperHideLotteryPopup' in config) {
         wv.executeJavaScript(`window.__pbSetHideMarketLottery && window.__pbSetHideMarketLottery(${JSON.stringify(Boolean(config.sniperHideLotteryPopup))})`).catch(() => {});
     }
     return res;
 }
 
 async function saveConfig() {
-    const acc = activeAccount;
+    const acc = configAccount();
     const config = readConfigForm();
-    setConfigDirty(false);
     const res = await applyConfigTo(acc, config);
-    if (res?.ok) {
+    if (res?.ok && configAccount() === acc) {
+        setConfigDirty(false);
         setText($('cfgHint'), 'Alterações salvas');
     }
     return res;
@@ -2289,7 +2378,7 @@ function renderTopTabsAndSlots() {
         const dot = $(`dot-${acc}`);
         if (dot) dot.className = `acc-dot ${status}`;
         const tabName = $(`tabName-${acc}`);
-        if (tabName) tabName.textContent = `${acc}. ${nick}`;
+        if (tabName) setText(tabName, nick);
         const tabSub = $(`tabSub-${acc}`);
         if (tabSub) {
             const baseSub = hunt ? `${stLabel} · ${hunt}` : stLabel;
@@ -2335,6 +2424,18 @@ function renderTopTabsAndSlots() {
         }
 
         if (!isEmbedded) {
+            const connection = accountConnectionAction(s);
+            const primary = document.querySelector(`[data-slot-act="primary"][data-slot="${acc}"]`);
+            const game = document.querySelector(`[data-slot-act="game"][data-slot="${acc}"]`);
+            const running = RUNNING_STATUSES.includes(status);
+            const action = connection?.action || (running ? 'game' : 'start');
+            if (primary) {
+                primary.dataset.accountAction = action;
+                primary.disabled = Boolean(connection && s?.loginInProgress) || pendingAccountActions.has(acc);
+                setText(primary, connection && s?.loginInProgress ? 'Conectando…' : connection?.label
+                    || (running ? 'Abrir jogo' : status === 'paused' ? 'Retomar farm' : 'Iniciar farm'));
+            }
+            if (game) game.hidden = Boolean(connection) || running;
             const phTitle = $(`phTitle-${acc}`);
             const phSub = $(`phSub-${acc}`);
             const phStats = $(`phStats-${acc}`);
@@ -2346,8 +2447,8 @@ function renderTopTabsAndSlots() {
             if (phSub) {
                 const guideNote = s?.huntGuide?.note ? ` /hunt: ${s.huntGuide.note}` : '';
                 phSub.textContent = status === 'connected'
-                    ? `Rodando em 2º plano sem abrir navegador (economia máxima de RAM/CPU).${guideNote}`
-                    : 'Use "Abrir no Embutido" no painel ao lado para jogar/logar aqui dentro ou "Iniciar Headless" para farmar em 2º plano.';
+                    ? `Rodando em segundo plano.${guideNote}`
+                    : connection ? 'Conecte o PokeIdle para carregar esta conta.' : 'O jogo está fechado.';
             }
             if (phStats) {
                 if (status === 'connected' || status === 'paused') {
@@ -2379,6 +2480,196 @@ function renderTopTabsAndSlots() {
     }
 }
 
+function configAccount() {
+    return hubHook('getSettingsAccount') || activeAccount;
+}
+
+async function runConnectionAction(action, payload = {}, acc = configAccount()) {
+    const status = $('settingsConnectionStatus');
+    status.dataset.account = String(acc);
+    setText(status, 'Processando…');
+    try {
+        const result = await sendAction(action, payload, acc);
+        if (configAccount() === acc) setText(status, result?.ok ? 'Solicitação concluída.' : result?.error || 'Não foi possível concluir.');
+        return result;
+    } catch (err) {
+        if (configAccount() === acc) setText(status, err?.message || 'Não foi possível concluir.');
+        return { ok: false, error: err?.message };
+    }
+}
+
+function renderAccountSettings() {
+    const acc = configAccount();
+    const data = snapshots[acc];
+    if (!data) return;
+    const status = data.status || 'disconnected';
+    const nick = data.trainer?.nick && data.trainer.nick !== '-'
+        ? data.trainer.nick : (data.session?.nick || 'Conta ' + acc);
+    const gamePots = Array.isArray(data.automation?.potionIds) ? data.automation.potionIds : [];
+    $('activePotionsHint').textContent = gamePots.length
+        ? `No jogo: ${gamePots.map((id) => (POTION_LABELS[id] || `#${id}`).replace(' Potion', '')).join(', ')}`
+        : 'vazio = usa as do jogo';
+
+    const cfg = data.config;
+    if (cfg && (!dirtyByAcc[acc] || lastRenderedAccount !== acc)) {
+        lastRenderedAccount = acc;
+        const values = { ...cfg, ...hubHook('getConfigDraft', acc) };
+        $('cCaidos').checked = Boolean(values.caidosEnabled);
+        $('cNativeHeal').checked = Boolean(values.ensureNativeAutoHeal);
+        $('cRestock').checked = Boolean(values.restockEnabled);
+        $('cPass').checked = Boolean(values.dailyPassEnabled);
+        $('cPrey').checked = Boolean(values.preyEnabled);
+        if ($('cIncubator')) $('cIncubator').checked = values.incubatorEnabled !== false;
+        if ($('cAutoSeasonalSwap')) $('cAutoSeasonalSwap').checked = Boolean(values.autoSeasonalSwap);
+        if ($('cAutoTeamManage')) $('cAutoTeamManage').checked = Boolean(values.autoTeamManage);
+        if ($('cRevivePotionCombo')) $('cRevivePotionCombo').checked = values.revivePotionCombo !== false;
+        if ($('cAutoPokedexEvolve')) $('cAutoPokedexEvolve').checked = Boolean(values.autoPokedexEvolve);
+        if ($('cTopCatchPreferEasyStage')) $('cTopCatchPreferEasyStage').checked = values.topCatchPreferEasyStage !== false;
+        $('cLives').checked = Boolean(values.liveEnabled);
+        $('cLiveStreak').checked = values.liveStreakWatch !== false;
+        $('cLiveFollow').checked = values.liveAutoFollow !== false;
+        $('cLiveSmart').checked = values.liveSmartBalance !== false;
+        if ($('cLiveSyncPlatforms')) $('cLiveSyncPlatforms').checked = Boolean(values.liveSyncPlatforms);
+        $('cLiveTargetHours').value = String(values.liveTargetHours ?? 24);
+        $('cEconomy').checked = values.economyMode === 'on';
+        $('cEconomyPingOnly').checked = Boolean(values.economyPingOnly);
+        $('cStandby').checked = Boolean(values.standbyOn4001);
+        $('cBall').value = values.preferredBall || 'auto';
+        $('cTargetBalls').value = values.targetBalls ?? 50;
+        $('cTargetPotions').value = values.targetPotions ?? 40;
+        $('cRestockPotion').value = values.potionOptimize ? 'opt' : String(values.restockPotionId || 0);
+        $('cBallEconomy').checked = Boolean(values.ballEconomy);
+        $('cPvpQueue').checked = Boolean(values.pvpQueue);
+        $('cPvpMonitor').checked = values.pvpMonitor !== false;
+        $('cPvpMonitorLevel').value = values.pvpMonitorLevel || 'equilibrado';
+        $('cTargetRevives').value = values.restockRevive === false ? 0 : (values.targetRevives ?? 20);
+        $('cReserve').value = values.minGoldReserve ?? 0;
+        // Mostra o mínimo só quando foge do padrão (35% do alvo); vazio continua automático.
+        const autoMin = (target, floor) => Math.min(target, Math.max(floor, Math.round(target * 0.35)));
+        const showMin = (id, val, target, floor) => {
+            if (!$(id)) return;
+            const t = Number(target || 0);
+            $(id).value = val != null && t > 0 && Number(val) !== autoMin(t, floor) ? String(val) : '';
+        };
+        showMin('cMinBalls', values.minBalls, values.targetBalls ?? 50, 15);
+        showMin('cMinPotions', values.minPotions, values.targetPotions ?? 40, 15);
+        showMin('cMinRevives', values.minRevives, values.restockRevive === false ? 0 : (values.targetRevives ?? 20), 5);
+        $('cGuideMode').value = values.huntGuideMode || 'off';
+        $('cGuideMetric').value = values.huntGuideMetric || 'xp';
+        if ($('cFarmObjective')) $('cFarmObjective').value = values.farmObjective || 'off';
+        if ($('cFarmObjectiveFocus')) $('cFarmObjectiveFocus').value = values.farmObjectiveFocus || 'xp';
+        $('cLiveTier').value = values.liveRewardTier || 'smart';
+        $('cLiveMaxTw').value = values.liveMaxTwitchSlots ?? 4;
+        $('cLiveMaxKk').value = values.liveMaxKickSlots ?? 2;
+        $('cLiveCustomTw').value = values.liveCustomTwitch || '';
+        $('cLiveCustomKk').value = values.liveCustomKick || '';
+        if ($('cAutoCraftShinyEgg')) $('cAutoCraftShinyEgg').checked = values.autoCraftShinyEgg !== false;
+        if ($('cAutoSacrificeRedeem')) $('cAutoSacrificeRedeem').checked = Boolean(values.autoSacrificeRedeem);
+        if ($('cAutoOferendaOnFull')) $('cAutoOferendaOnFull').checked = Boolean(values.autoOferendaOnFull);
+        if ($('cAutoRaidEnroll')) $('cAutoRaidEnroll').checked = Boolean(values.autoRaidEnroll);
+        if ($('cAutoRaidTeam')) $('cAutoRaidTeam').checked = Boolean(values.autoRaidTeam);
+        if ($('cAutoShowdownEnroll')) $('cAutoShowdownEnroll').checked = Boolean(values.autoShowdownEnroll);
+        if ($('cAutoMisticoEnter')) $('cAutoMisticoEnter').checked = Boolean(values.autoMisticoEnter);
+        if ($('cAutoBossEnabled')) $('cAutoBossEnabled').checked = Boolean(values.autoBossEnabled);
+        if ($('cAutoBossPrize') && document.activeElement !== $('cAutoBossPrize')) $('cAutoBossPrize').value = values.autoBossPrize || 'mega';
+        if ($('cAutoSafariSmart')) $('cAutoSafariSmart').checked = Boolean(values.autoSafariSmart);
+        if ($('cAutoTowerEnabled')) $('cAutoTowerEnabled').checked = Boolean(values.autoTowerEnabled);
+        if ($('cAutoTowerTarget') && document.activeElement !== $('cAutoTowerTarget')) {
+            $('cAutoTowerTarget').value = values.autoTowerTarget != null ? String(values.autoTowerTarget) : 'auto';
+        }
+        if ($('cAutoTowerTeamSwap')) $('cAutoTowerTeamSwap').checked = values.autoTowerTeamSwap !== false;
+        if ($('cAutoTowerAvoidNearReset')) $('cAutoTowerAvoidNearReset').checked = values.autoTowerAvoidNearReset !== false;
+        if ($('cAutoTowerReserveTokens') && document.activeElement !== $('cAutoTowerReserveTokens')) {
+            $('cAutoTowerReserveTokens').value = String(values.autoTowerReserveTokens ?? 0);
+        }
+        if ($('cAutoExtendListings')) $('cAutoExtendListings').checked = Boolean(values.autoExtendListings);
+        if ($('cAutoOptimizeGear')) $('cAutoOptimizeGear').checked = Boolean(values.autoOptimizeGear);
+
+        const prefPots = new Set(Array.isArray(values.preferredPotionIds) ? values.preferredPotionIds.map(Number) : []);
+        document.querySelectorAll('#cfgChips input[data-potion]').forEach((el) => {
+            el.checked = prefPots.has(Number(el.dataset.potion));
+        });
+        const twRews = new Set(Array.isArray(values.liveTwitchRewards) ? values.liveTwitchRewards : [values.liveRewardType || 'xp']);
+        document.querySelectorAll('#cfgChips input[data-tw-reward]').forEach((el) => {
+            el.checked = twRews.has(el.dataset.twReward);
+        });
+        const kkRews = new Set(Array.isArray(values.liveKickRewards) ? values.liveKickRewards : [values.liveRewardType || 'xp']);
+        document.querySelectorAll('#cfgChips input[data-kk-reward]').forEach((el) => {
+            el.checked = kkRews.has(el.dataset.kkReward);
+        });
+        $('btnSaveCfg').disabled = !dirtyByAcc[acc];
+        hubHook('onConfigFormRendered', acc, readConfigForm());
+        renderConfigModePreview();
+    }
+    if (cfg) {
+        const notifyCats = new Set(Array.isArray(cfg.dropNotifyCategories) ? cfg.dropNotifyCategories : ['outland', 'unova', 'boss', 'other']);
+        document.querySelectorAll('#notifyDropCats [data-notify-drop-cat]').forEach((btn) => {
+            btn.classList.toggle('active', notifyCats.has(btn.dataset.notifyDropCat));
+        });
+        if ($('cNotifyDropCommon')) $('cNotifyDropCommon').checked = Boolean(cfg.dropNotifyCommon);
+        if ($('cNotifyNewSpecies')) $('cNotifyNewSpecies').checked = cfg.notifyCatchNewSpecies !== false;
+        const allowInp = $('cNotifyDropAllow');
+        if (allowInp && document.activeElement !== allowInp) {
+            allowInp.value = Array.isArray(cfg.dropNotifyAllowItems) ? cfg.dropNotifyAllowItems.join(', ') : '';
+        }
+    }
+    const mode = $('cFarmObjective').value || data.collection?.mode || 'off';
+    const focus = $('cFarmObjectiveFocus').value || data.collection?.focus || 'xp';
+    document.querySelectorAll('#colModeRow [data-col-mode]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.colMode === mode);
+    });
+    const focusSel = $('colFocusSelect');
+    if (focusSel && document.activeElement !== focusSel && focusSel.value !== focus) {
+        focusSel.value = focus;
+    }
+    $('colFocusRow')?.classList.toggle('is-dim', mode === 'off');
+
+    const guideMode = $('cGuideMode').value || 'off';
+    const objectiveNow = mode;
+    document.querySelectorAll('#huntGuideRow [data-guide-mode]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.guideMode === guideMode);
+    });
+    setText($('huntGuideHint'), guideMode === 'off' && objectiveNow !== 'off'
+        ? 'O objetivo de coleção acima ainda troca de hunt. Escolha "Normal" ou "Desligar" para parar de vez.'
+        : '');
+    const profSel = $('cBrowserProfile');
+    const profiles = Array.isArray(data.browserProfiles) ? data.browserProfiles : [];
+    const profSetting = data.browserProfileSetting || '';
+    const profSig = `${acc}|${profSetting}|${profiles.map((p) => `${p.id}=${p.label}`).join(';')}`;
+    if (profSig !== profSel.dataset.profileSig) {
+        profSel.dataset.profileSig = profSig;
+        profSel.replaceChildren(
+            ...(profiles.length
+                ? profiles.map((p) => new Option(p.label, p.id))
+                : [new Option('Perfil isolado desta conta', '')])
+        );
+        profSel.value = profSetting;
+    }
+
+    const lp = data.loginInProgress || '';
+    const lv = data.lives || {};
+    const connection = accountConnectionAction(data);
+    const gameOk = !connection || status === 'connected' || status === 'bridge';
+    const gameLabel = gameOk ? 'Conta vinculada · ' + nick : (data.session ? 'Sessão precisa de atenção' : 'Sem sessão');
+    setText($('pokeLoginState'), `PokeIdle · ${lp === 'pokeidle' ? 'Aguardando login no navegador…' : gameLabel}`);
+    setText($('twitchLoginState'), `Twitch · ${lp === 'twitch' ? 'Faça login no Chrome e feche a janela…' : (lv.hasTwitchToken ? 'Conectada' : 'Desconectada')}`);
+    setText($('kickLoginState'), `Kick · ${lp === 'kick' ? 'Faça login no Chrome e feche a janela…' : (lv.hasKickToken ? 'Conectada' : 'Desconectada')}`);
+
+    const bPk = $('btnLoginPokeIdle');
+    const bTw = $('btnLoginTwitch');
+    const bKk = $('btnLoginKick');
+    bPk.disabled = Boolean(lp) && lp !== 'pokeidle';
+    bTw.disabled = Boolean(lp) && lp !== 'twitch';
+    bKk.disabled = Boolean(lp) && lp !== 'kick';
+    setText(bPk, lp === 'pokeidle' ? 'Cancelar login' : (gameOk ? 'Trocar conta' : (data.session ? 'Reconectar PokeIdle' : 'Conectar PokeIdle')));
+    setText(bTw, lp === 'twitch' ? 'Cancelar login' : (lv.hasTwitchToken ? 'Reconectar Twitch' : 'Conectar Twitch'));
+    setText(bKk, lp === 'kick' ? 'Cancelar login' : (lv.hasKickToken ? 'Reconectar Kick' : 'Conectar Kick'));
+    setText($('btnReloadSess'), data.browserProfile ? 'Usar sessão do Chrome' : 'Recarregar sessão');
+    const connectionStatus = $('settingsConnectionStatus');
+    if (connectionStatus.dataset.account !== String(acc)) setText(connectionStatus, '');
+
+}
+
 function renderActiveAccountPanel() {
     const data = snapshots[activeAccount];
     if (!data) return;
@@ -2390,6 +2681,7 @@ function renderActiveAccountPanel() {
     const nick = t.nick && t.nick !== '-' ? t.nick : (data.session?.nick || `Conta ${activeAccount}`);
 
     setText($('hdrNick'), `Conta ${activeAccount} · ${nick}`);
+    renderAccountSummary($('overviewSummary'), data);
     const pill = $('hdrStatus');
     setText(pill, STATUS_LABELS[status] || status.toUpperCase());
     setClass(pill, `status-pill ${status}`);
@@ -2401,8 +2693,9 @@ function renderActiveAccountPanel() {
         `Nv ${t.level || 0} · ${fmtNum(t.gold)} gold · ativo há ${fmtUptime(st.uptimeSec)}${errText}`;
 
     const btnEmb = $('btnToggleEmbedded');
-    setText(btnEmb, isEmbedded ? 'Voltar para Headless' : 'Abrir no Embutido');
-    btnEmb.title = isEmbedded ? 'Fecha o jogo embutido e segue farmando em segundo plano' : 'Abre o jogo desta conta aqui dentro';
+    const switchToEco = isEmbedded && viewMode !== 'panel-only';
+    setText(btnEmb, switchToEco ? 'Voltar para Headless' : 'Abrir jogo');
+    btnEmb.title = switchToEco ? 'Fecha o jogo embutido e segue farmando em segundo plano' : 'Mostra o jogo desta conta aqui dentro';
     const runningNow = RUNNING_STATUSES.includes(status);
     const btnStart = $('btnStartHeadless');
     btnStart.style.display = runningNow || isEmbedded ? 'none' : '';
@@ -2410,6 +2703,7 @@ function renderActiveAccountPanel() {
     $('btnPause').style.display = runningNow || isEmbedded ? '' : 'none';
 
     renderModeWarningsBanner(data);
+    renderAccountSettings();
 
     // Active Pokemon & Hunt
     const pk = data.activePokemon;
@@ -2442,13 +2736,6 @@ function renderActiveAccountPanel() {
     $('huntGuideLine').textContent = guideMode !== 'off' && data.huntGuide?.note
         ? `/hunt: ${data.huntGuide.note}`
         : '';
-    document.querySelectorAll('#huntGuideRow [data-guide-mode]').forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.guideMode === guideMode);
-    });
-    const objectiveNow = data.collection?.mode || data.config?.farmObjective || 'off';
-    setText($('huntGuideHint'), guideMode === 'off' && objectiveNow !== 'off'
-        ? 'O objetivo de coleção acima ainda troca de hunt. Escolha "Normal" ou "Desligar" para parar de vez.'
-        : '');
     renderHuntRanking(data);
 
     const huntSel = $('huntSelect');
@@ -2577,153 +2864,13 @@ function renderActiveAccountPanel() {
             .join('');
     }
 
-    const gamePots = Array.isArray(data.automation?.potionIds) ? data.automation.potionIds : [];
-    $('activePotionsHint').textContent = gamePots.length
-        ? `No jogo: ${gamePots.map((id) => (POTION_LABELS[id] || `#${id}`).replace(' Potion', '')).join(', ')}`
-        : 'vazio = usa as do jogo';
-
-    // Config (only sync if not dirty or switched account)
-    const cfg = data.config;
-    if (cfg && (!dirtyByAcc[activeAccount] || lastRenderedAccount !== activeAccount)) {
-        lastRenderedAccount = activeAccount;
-        $('cCaidos').checked = Boolean(cfg.caidosEnabled);
-        $('cNativeHeal').checked = Boolean(cfg.ensureNativeAutoHeal);
-        $('cRestock').checked = Boolean(cfg.restockEnabled);
-        $('cPass').checked = Boolean(cfg.dailyPassEnabled);
-        $('cPrey').checked = Boolean(cfg.preyEnabled);
-    if ($('cIncubator')) $('cIncubator').checked = cfg.incubatorEnabled !== false;
-        if ($('cAutoSeasonalSwap')) $('cAutoSeasonalSwap').checked = Boolean(cfg.autoSeasonalSwap);
-        if ($('cAutoTeamManage')) $('cAutoTeamManage').checked = Boolean(cfg.autoTeamManage);
-        if ($('cRevivePotionCombo')) $('cRevivePotionCombo').checked = cfg.revivePotionCombo !== false;
-        if ($('cAutoPokedexEvolve')) $('cAutoPokedexEvolve').checked = Boolean(cfg.autoPokedexEvolve);
-        if ($('cTopCatchPreferEasyStage')) $('cTopCatchPreferEasyStage').checked = cfg.topCatchPreferEasyStage !== false;
-        $('cLives').checked = Boolean(cfg.liveEnabled);
-        $('cLiveStreak').checked = cfg.liveStreakWatch !== false;
-        $('cLiveFollow').checked = cfg.liveAutoFollow !== false;
-        $('cLiveSmart').checked = cfg.liveSmartBalance !== false;
-        if ($('cLiveSyncPlatforms')) $('cLiveSyncPlatforms').checked = Boolean(cfg.liveSyncPlatforms);
-        $('cLiveTargetHours').value = String(cfg.liveTargetHours ?? 24);
-        $('cEconomy').checked = cfg.economyMode === 'on';
-        $('cEconomyPingOnly').checked = Boolean(cfg.economyPingOnly);
-        $('cStandby').checked = Boolean(cfg.standbyOn4001);
-        $('cBall').value = cfg.preferredBall || 'auto';
-        $('cTargetBalls').value = cfg.targetBalls ?? 50;
-        $('cTargetPotions').value = cfg.targetPotions ?? 40;
-        $('cRestockPotion').value = cfg.potionOptimize ? 'opt' : String(cfg.restockPotionId || 0);
-        $('cBallEconomy').checked = Boolean(cfg.ballEconomy);
-        $('cPvpQueue').checked = Boolean(cfg.pvpQueue);
-        $('cPvpMonitor').checked = cfg.pvpMonitor !== false;
-        $('cPvpMonitorLevel').value = cfg.pvpMonitorLevel || 'equilibrado';
-        $('cTargetRevives').value = cfg.restockRevive === false ? 0 : (cfg.targetRevives ?? 20);
-        $('cReserve').value = cfg.minGoldReserve ?? 0;
-        // Mostra o mínimo só quando foge do padrão (35% do alvo); vazio continua automático.
-        const autoMin = (target, floor) => Math.min(target, Math.max(floor, Math.round(target * 0.35)));
-        const showMin = (id, val, target, floor) => {
-            if (!$(id)) return;
-            const t = Number(target || 0);
-            $(id).value = val != null && t > 0 && Number(val) !== autoMin(t, floor) ? String(val) : '';
-        };
-        showMin('cMinBalls', cfg.minBalls, cfg.targetBalls ?? 50, 15);
-        showMin('cMinPotions', cfg.minPotions, cfg.targetPotions ?? 40, 15);
-        showMin('cMinRevives', cfg.minRevives, cfg.restockRevive === false ? 0 : (cfg.targetRevives ?? 20), 5);
-        $('cGuideMode').value = cfg.huntGuideMode || 'off';
-        $('cGuideMetric').value = cfg.huntGuideMetric || 'xp';
-        if ($('cFarmObjective')) $('cFarmObjective').value = cfg.farmObjective || 'off';
-        if ($('cFarmObjectiveFocus')) $('cFarmObjectiveFocus').value = cfg.farmObjectiveFocus || 'xp';
-        $('cLiveTier').value = cfg.liveRewardTier || 'smart';
-        $('cLiveMaxTw').value = cfg.liveMaxTwitchSlots ?? 4;
-        $('cLiveMaxKk').value = cfg.liveMaxKickSlots ?? 2;
-        $('cLiveCustomTw').value = cfg.liveCustomTwitch || '';
-        $('cLiveCustomKk').value = cfg.liveCustomKick || '';
-        if ($('cAutoCraftShinyEgg')) $('cAutoCraftShinyEgg').checked = cfg.autoCraftShinyEgg !== false;
-        if ($('cAutoSacrificeRedeem')) $('cAutoSacrificeRedeem').checked = Boolean(cfg.autoSacrificeRedeem);
-        if ($('cAutoOferendaOnFull')) $('cAutoOferendaOnFull').checked = Boolean(cfg.autoOferendaOnFull);
-        if ($('cAutoRaidEnroll')) $('cAutoRaidEnroll').checked = Boolean(cfg.autoRaidEnroll);
-        if ($('cAutoRaidTeam')) $('cAutoRaidTeam').checked = Boolean(cfg.autoRaidTeam);
-        if ($('cAutoShowdownEnroll')) $('cAutoShowdownEnroll').checked = Boolean(cfg.autoShowdownEnroll);
-        if ($('cAutoMisticoEnter')) $('cAutoMisticoEnter').checked = Boolean(cfg.autoMisticoEnter);
-        if ($('cAutoBossEnabled')) $('cAutoBossEnabled').checked = Boolean(cfg.autoBossEnabled);
-        if ($('cAutoBossPrize') && document.activeElement !== $('cAutoBossPrize')) $('cAutoBossPrize').value = cfg.autoBossPrize || 'mega';
-        if ($('cAutoSafariSmart')) $('cAutoSafariSmart').checked = Boolean(cfg.autoSafariSmart);
-        if ($('cAutoTowerEnabled')) $('cAutoTowerEnabled').checked = Boolean(cfg.autoTowerEnabled);
-        if ($('cAutoTowerTarget') && document.activeElement !== $('cAutoTowerTarget')) {
-            $('cAutoTowerTarget').value = cfg.autoTowerTarget != null ? String(cfg.autoTowerTarget) : 'auto';
-        }
-        if ($('cAutoTowerTeamSwap')) $('cAutoTowerTeamSwap').checked = cfg.autoTowerTeamSwap !== false;
-        if ($('cAutoTowerAvoidNearReset')) $('cAutoTowerAvoidNearReset').checked = cfg.autoTowerAvoidNearReset !== false;
-        if ($('cAutoTowerReserveTokens') && document.activeElement !== $('cAutoTowerReserveTokens')) {
-            $('cAutoTowerReserveTokens').value = String(cfg.autoTowerReserveTokens ?? 0);
-        }
-        if ($('cAutoExtendListings')) $('cAutoExtendListings').checked = Boolean(cfg.autoExtendListings);
-        if ($('cAutoOptimizeGear')) $('cAutoOptimizeGear').checked = Boolean(cfg.autoOptimizeGear);
-
-        const prefPots = new Set(Array.isArray(cfg.preferredPotionIds) ? cfg.preferredPotionIds.map(Number) : []);
-        document.querySelectorAll('#cfgChips input[data-potion]').forEach((el) => {
-            el.checked = prefPots.has(Number(el.dataset.potion));
-        });
-        const twRews = new Set(Array.isArray(cfg.liveTwitchRewards) ? cfg.liveTwitchRewards : [cfg.liveRewardType || 'xp']);
-        document.querySelectorAll('#cfgChips input[data-tw-reward]').forEach((el) => {
-            el.checked = twRews.has(el.dataset.twReward);
-        });
-        const kkRews = new Set(Array.isArray(cfg.liveKickRewards) ? cfg.liveKickRewards : [cfg.liveRewardType || 'xp']);
-        document.querySelectorAll('#cfgChips input[data-kk-reward]').forEach((el) => {
-            el.checked = kkRews.has(el.dataset.kkReward);
-        });
-        setConfigDirty(Boolean(dirtyByAcc[activeAccount]));
-        renderConfigModePreview();
-    }
-    if (cfg) {
-        const notifyCats = new Set(Array.isArray(cfg.dropNotifyCategories) ? cfg.dropNotifyCategories : ['outland', 'unova', 'boss', 'other']);
-        document.querySelectorAll('#notifyDropCats [data-notify-drop-cat]').forEach((btn) => {
-            btn.classList.toggle('active', notifyCats.has(btn.dataset.notifyDropCat));
-        });
-        if ($('cNotifyDropCommon')) $('cNotifyDropCommon').checked = Boolean(cfg.dropNotifyCommon);
-        if ($('cNotifyNewSpecies')) $('cNotifyNewSpecies').checked = cfg.notifyCatchNewSpecies !== false;
-        const allowInp = $('cNotifyDropAllow');
-        if (allowInp && document.activeElement !== allowInp) {
-            allowInp.value = Array.isArray(cfg.dropNotifyAllowItems) ? cfg.dropNotifyAllowItems.join(', ') : '';
-        }
-    }
     renderTrainerCard(data);
     renderSniperCard(data);
     renderAuctionCard(data.auction, activeAccount);
     renderAdvisorCard(data);
     renderGameIntel(data);
 
-    // Connections
-    const profSel = $('cBrowserProfile');
-    const profiles = Array.isArray(data.browserProfiles) ? data.browserProfiles : [];
-    const profSetting = data.browserProfileSetting || '';
-    const profSig = `${activeAccount}|${profSetting}|${profiles.map((p) => `${p.id}=${p.label}`).join(';')}`;
-    if (profSig !== lastProfileSigByAcc[activeAccount] && document.activeElement !== profSel) {
-        lastProfileSigByAcc[activeAccount] = profSig;
-        profSel.replaceChildren(
-            ...(profiles.length
-                ? profiles.map((p) => new Option(p.label, p.id))
-                : [new Option('Perfil isolado desta conta', '')])
-        );
-        profSel.value = profSetting;
-    }
-
-    const lp = data.loginInProgress || '';
-    const lv = data.lives || {};
-    const gameOk = status === 'connected' || status === 'bridge';
-    setText($('pokeLoginState'), `PokeIdle · ${lp === 'pokeidle' ? 'Aguardando login no navegador…' : (gameOk ? nick : `Conta ${activeAccount}`)}`);
-    setText($('twitchLoginState'), `Twitch · ${lp === 'twitch' ? 'Faça login no Chrome e feche a janela…' : (lv.hasTwitchToken ? 'Conectada' : 'Desconectada')}`);
-    setText($('kickLoginState'), `Kick · ${lp === 'kick' ? 'Faça login no Chrome e feche a janela…' : (lv.hasKickToken ? 'Conectada' : 'Desconectada')}`);
-
-    const bPk = $('btnLoginPokeIdle');
-    const bTw = $('btnLoginTwitch');
-    const bKk = $('btnLoginKick');
-    bPk.disabled = Boolean(lp) && lp !== 'pokeidle';
-    bTw.disabled = Boolean(lp) && lp !== 'twitch';
-    bKk.disabled = Boolean(lp) && lp !== 'kick';
-    setText(bPk, lp === 'pokeidle' ? 'Cancelar login' : (gameOk ? 'Trocar conta' : 'Logar PokeIdle'));
-    setText(bTw, lp === 'twitch' ? 'Cancelar login' : (lv.hasTwitchToken ? 'Reconectar Twitch' : 'Conectar Twitch'));
-    setText(bKk, lp === 'kick' ? 'Cancelar login' : (lv.hasKickToken ? 'Reconectar Kick' : 'Conectar Kick'));
-    setText($('btnReloadSess'), data.browserProfile ? 'Usar sessão do Chrome' : 'Recarregar sessão');
-
-    if (!$('tab-lives').classList.contains('hidden')) renderLives(lv);
+    if (!$('tab-lives').classList.contains('hidden')) renderLives(data.lives || {});
     if ($('tab-activity').classList.contains('hidden')) return;
     renderActivity(data);
 }
@@ -4285,16 +4432,6 @@ function renderCollectionCard(data = snapshots[activeAccount]) {
     if (!card) return;
     const col = data?.collection || {};
     const mode = col.mode || data?.config?.farmObjective || 'off';
-    const focus = col.focus || data?.config?.farmObjectiveFocus || 'xp';
-
-    document.querySelectorAll('#colModeRow [data-col-mode]').forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.colMode === mode);
-    });
-    const focusSel = $('colFocusSelect');
-    if (focusSel && document.activeElement !== focusSel && focusSel.value !== focus) {
-        focusSel.value = focus;
-    }
-    $('colFocusRow')?.classList.toggle('is-dim', mode === 'off');
 
     refreshTopCatchTimer(data);
 
@@ -6342,14 +6479,48 @@ function wireEvents() {
     document.querySelectorAll('.seg-btn').forEach((btn) => {
         btn.addEventListener('click', () => setViewMode(btn.dataset.view));
     });
+    $('viewModeSelect')?.addEventListener('change', (ev) => setViewMode(ev.target.value));
 
     document.querySelectorAll('.subtab').forEach((btn) => {
         btn.addEventListener('click', () => setSubtab(btn.dataset.subtab));
     });
 
-    $('btnAllHeadless').addEventListener('click', () => {
-        void closeAllEmbeddedToHeadless();
-    });
+    const ecoTrigger = $('btnAllHeadless');
+    const ecoDialog = $('ecoConfirm');
+    const ecoConfirm = $('btnConfirmEco');
+    if (ecoTrigger && ecoDialog && ecoConfirm) {
+        let selection = [];
+        ecoTrigger.addEventListener('click', () => {
+            selection = ecoAccounts();
+            setText($('ecoConfirmSummary'), selection.length
+                ? 'Veja o que acontece com cada jogo embutido ao confirmar.'
+                : 'Nenhum jogo embutido está aberto.');
+            $('ecoConfirmAccounts').replaceChildren(...selection.map(({ acc, startHeadless }) => {
+                const entry = document.createElement('li');
+                const state = startHeadless ? 'passa a farmar em segundo plano'
+                    : snapshots[acc]?.status === 'paused' ? 'permanece pausada' : 'o jogo fecha e a conta precisa ser conectada';
+                const nick = accountNick(acc);
+                const label = nick === `Conta ${acc}` ? nick : `Conta ${acc} · ${nick}`;
+                entry.textContent = `${label} · ${state}`;
+                return entry;
+            }));
+            ecoConfirm.hidden = !selection.length;
+            setText($('btnCancelEco'), selection.length ? 'Cancelar' : 'Fechar');
+            ecoDialog.showModal();
+        });
+        ecoConfirm.addEventListener('click', async () => {
+            if (ecoTrigger.disabled || !ecoDialog.open || !selection.length) return;
+            const accounts = selection;
+            ecoTrigger.disabled = true;
+            ecoDialog.close();
+            try {
+                await closeAllEmbeddedToHeadless(accounts);
+            } finally {
+                ecoTrigger.disabled = false;
+                if (document.activeElement === document.body) ecoTrigger.focus();
+            }
+        });
+    }
     $('btnTray').addEventListener('click', () => window.pokeHub.minimizeToTray());
     $('btnAwake').addEventListener('click', async () => {
         awakeEnabled = await window.pokeHub.setAwake(!awakeEnabled);
@@ -6357,27 +6528,24 @@ function wireEvents() {
     });
 
     $('btnStartHeadless').addEventListener('click', async () => {
-        if (webviews.has(activeAccount)) {
-            await closeEmbeddedForAccount(activeAccount, { startHeadless: true });
-        } else {
-            await sendAction('start');
-        }
+        await runAccountAction(activeAccount, webviews.has(activeAccount) ? 'eco' : 'start');
     });
 
     $('btnToggleEmbedded').addEventListener('click', async () => {
         if (webviews.has(activeAccount)) {
-            await closeEmbeddedForAccount(activeAccount, { startHeadless: true });
+            if (viewMode === 'panel-only') {
+                setViewMode('split');
+                return;
+            }
+            await runAccountAction(activeAccount, 'eco');
         } else {
             if (viewMode === 'panel-only' || viewMode === 'panels-grid') setViewMode('split');
-            await openEmbeddedForAccount(activeAccount);
+            await runAccountAction(activeAccount, 'game');
         }
     });
 
     $('btnPause').addEventListener('click', async () => {
-        if (webviews.has(activeAccount)) {
-            await closeEmbeddedForAccount(activeAccount, { startHeadless: false });
-        }
-        await sendAction('pause');
+        await runAccountAction(activeAccount, 'pause');
     });
 
     $('btnOpenWeb').addEventListener('click', () => sendAction('open-panel'));
@@ -6388,15 +6556,16 @@ function wireEvents() {
     });
     $('btnGoCenter').addEventListener('click', () => sendAction('go-center'));
     $('btnCancelPendingHunt').addEventListener('click', () => sendAction('cancel-pending-hunt'));
-    $('colModeRow')?.addEventListener('click', async (ev) => {
+    $('colModeRow')?.addEventListener('click', (ev) => {
         const btn = ev.target.closest('[data-col-mode]');
         if (!btn) return;
         const nextMode = btn.dataset.colMode || 'off';
         if ($('cFarmObjective')) $('cFarmObjective').value = nextMode;
         renderConfigModePreview();
-        await sendAction('set-config', { config: { farmObjective: nextMode } });
+        setConfigDirty(true);
+        renderAccountSettings();
     });
-    $('huntGuideRow')?.addEventListener('click', async (ev) => {
+    $('huntGuideRow')?.addEventListener('click', (ev) => {
         const btn = ev.target.closest('[data-guide-mode]');
         if (!btn) return;
         const mode = ['off', 'notify', 'auto'].includes(btn.dataset.guideMode) ? btn.dataset.guideMode : 'off';
@@ -6405,12 +6574,14 @@ function wireEvents() {
         if ($('cGuideMode')) $('cGuideMode').value = mode;
         if (config.farmObjective && $('cFarmObjective')) $('cFarmObjective').value = config.farmObjective;
         renderConfigModePreview();
-        await sendAction('set-config', { config });
+        setConfigDirty(true);
+        renderAccountSettings();
     });
-    $('colFocusSelect')?.addEventListener('change', async (ev) => {
+    $('colFocusSelect')?.addEventListener('change', (ev) => {
         const nextFocus = ev.target.value || 'xp';
         if ($('cFarmObjectiveFocus')) $('cFarmObjectiveFocus').value = nextFocus;
-        await sendAction('set-config', { config: { farmObjectiveFocus: nextFocus } });
+        setConfigDirty(true);
+        renderAccountSettings();
     });
     $('btnRefreshTopCatch')?.addEventListener('click', () => sendAction('refresh-topcatch'));
 
@@ -6464,22 +6635,22 @@ function wireEvents() {
             showToast({
                 kind: 'warn',
                 title: 'Atenção: Economia do servidor',
-                text: 'Este modo corta o feed de campo no Headless e o bot passa a achar os caídos pelos eventos de batalha, podendo perder alguns (já aplicado; use Desfazer para voltar).',
-                account: activeAccount,
+                text: 'Este modo corta o feed de campo no Headless e o bot passa a achar os caídos pelos eventos de batalha, podendo perder alguns.',
+                account: configAccount(),
             });
         } else if (target.id === 'cEconomyPingOnly' && target.checked) {
             showToast({
                 kind: 'error',
                 title: 'Atenção: Modo Somente Ping',
-                text: 'Pausa captura, restock, passe, prey e /hunt, mantendo só a conexão viva e as lives (já aplicado; use Desfazer para voltar).',
-                account: activeAccount,
+                text: 'Pausa captura, restock, passe, prey e /hunt, mantendo só a conexão viva e as lives.',
+                account: configAccount(),
             });
         } else if (target.id === 'cCaidos' && !target.checked) {
             showToast({
                 kind: 'warn',
                 title: 'Captura automática desmarcada',
-                text: 'O bot deixou de jogar Pokébolas em caídos e Shinies (use Desfazer para voltar).',
-                account: activeAccount,
+                text: 'Com essa opção desmarcada, o bot deixa de jogar Pokébolas em caídos e Shinies.',
+                account: configAccount(),
             });
         }
     });
@@ -6698,31 +6869,35 @@ function wireEvents() {
     });
 
     $('cBrowserProfile').addEventListener('change', () => {
-        sendAction('set-config', { config: { browserProfile: $('cBrowserProfile').value } });
+        runConnectionAction('set-config', { config: { browserProfile: $('cBrowserProfile').value } }, configAccount());
     });
 
     $('btnLoginPokeIdle').addEventListener('click', () => {
-        const lp = snapshots[activeAccount]?.loginInProgress;
-        if (lp === 'pokeidle') sendAction('cancel-login');
-        else sendAction('login-pokeidle', { interactive: true });
+        const acc = configAccount();
+        const lp = snapshots[acc]?.loginInProgress;
+        if (lp === 'pokeidle') runConnectionAction('cancel-login', {}, acc);
+        else runConnectionAction('login-pokeidle', { interactive: true }, acc);
     });
     $('btnLoginTwitch').addEventListener('click', () => {
-        const lp = snapshots[activeAccount]?.loginInProgress;
-        if (lp === 'twitch') sendAction('cancel-login');
-        else sendAction('login-twitch', { interactive: true });
+        const acc = configAccount();
+        const lp = snapshots[acc]?.loginInProgress;
+        if (lp === 'twitch') runConnectionAction('cancel-login', {}, acc);
+        else runConnectionAction('login-twitch', { interactive: true }, acc);
     });
     $('btnLoginKick').addEventListener('click', () => {
-        const lp = snapshots[activeAccount]?.loginInProgress;
-        if (lp === 'kick') sendAction('cancel-login');
-        else sendAction('login-kick', { interactive: true });
+        const acc = configAccount();
+        const lp = snapshots[acc]?.loginInProgress;
+        if (lp === 'kick') runConnectionAction('cancel-login', {}, acc);
+        else runConnectionAction('login-kick', { interactive: true }, acc);
     });
 
-    $('btnReloadSess').addEventListener('click', () => sendAction('reload-session'));
+    $('btnReloadSess').addEventListener('click', () => runConnectionAction('reload-session', {}, configAccount()));
     $('btnClearWebview').addEventListener('click', async () => {
-        if (webviews.has(activeAccount)) {
-            await closeEmbeddedForAccount(activeAccount, { startHeadless: false });
+        const acc = configAccount();
+        if (webviews.has(acc)) {
+            await closeEmbeddedForAccount(acc, { startHeadless: false });
         }
-        await sendAction('clear-webview-data');
+        await runConnectionAction('clear-webview-data', {}, acc);
     });
 
     // Inline import live tokens
@@ -6734,7 +6909,9 @@ function wireEvents() {
     $('btnImportLiveSubmit').addEventListener('click', async () => {
         const twitchToken = $('importTwTok').value.trim();
         const kickToken = $('importKkTok').value.trim();
-        const res = await sendAction('import-live-tokens', { twitchToken, kickToken });
+        const acc = configAccount();
+        const res = await runConnectionAction('import-live-tokens', { twitchToken, kickToken }, acc);
+        if (configAccount() !== acc) return;
         if (res?.ok) {
             $('importTwTok').value = '';
             $('importKkTok').value = '';
@@ -6752,7 +6929,9 @@ function wireEvents() {
     $('btnImportSessCancel').addEventListener('click', () => $('importSessBox').classList.add('hidden'));
     $('btnImportSessSubmit').addEventListener('click', async () => {
         const raw = $('importSessInput').value.trim();
-        const res = await sendAction('import-session', { raw });
+        const acc = configAccount();
+        const res = await runConnectionAction('import-session', { raw }, acc);
+        if (configAccount() !== acc) return;
         if (res?.ok) {
             $('importSessInput').value = '';
             $('importSessBox').classList.add('hidden');
@@ -6793,18 +6972,12 @@ function wireEvents() {
                 window.nexoWvZoom.cycleScale();
             } else if (act === 'reload') {
                 webviews.get(acc)?.reload();
-            } else if (act === 'headless') {
-                if (webviews.has(acc)) {
-                    await closeEmbeddedForAccount(acc, { startHeadless: true });
-                } else {
-                    await sendAction('start', {}, acc);
-                }
+            } else if (act === 'primary') {
+                if (btn.dataset.accountAction) await runAccountAction(acc, btn.dataset.accountAction);
+            } else if (act === 'game') {
+                await runAccountAction(acc, act);
             } else if (act === 'toggle') {
-                if (webviews.has(acc)) {
-                    await closeEmbeddedForAccount(acc, { startHeadless: true });
-                } else {
-                    await openEmbeddedForAccount(acc);
-                }
+                await runAccountAction(acc, webviews.has(acc) ? 'eco' : 'game');
             }
         });
     });

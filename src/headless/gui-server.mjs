@@ -18,7 +18,7 @@ import { createAuctionMonitor } from './auction.mjs';
 import { adviseItems, advisePokemons, buildSpeciesIndex, estimatePokemonPrice, isLegendary, notaOf } from './economy-advisor.mjs';
 import { findPokedexEvolutions, planFinalEvolution } from './evolution-plan.mjs';
 import { DROP_DEFAULTS, decideDrop, frameForDecision, marketRulesOf, netOfListing, normalizeDropPatch } from './drop-router.mjs';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -616,10 +616,10 @@ function normalizeConfigPatch(current, patch = {}) {
         const n = Number(patch.targetBalls);
         if (Number.isFinite(n)) next.targetBalls = Math.max(10, Math.min(1000000, Math.round(n)));
     }
-    if (patch.minBalls !== undefined) {
+    if (patch.minBalls != null) {
         const n = Number(patch.minBalls);
         if (Number.isFinite(n)) next.minBalls = Math.max(1, Math.min(next.targetBalls, Math.round(n)));
-    } else {
+    } else if (Object.hasOwn(patch, 'minBalls') || patch.targetBalls !== undefined) {
         next.minBalls = Math.min(next.targetBalls, Math.max(15, Math.round(next.targetBalls * 0.35)));
     }
     if (patch.targetPotions !== undefined) {
@@ -638,10 +638,10 @@ function normalizeConfigPatch(current, patch = {}) {
     if (patch.pvpQueue !== undefined) next.pvpQueue = Boolean(patch.pvpQueue);
     if (patch.pvpMonitor !== undefined) next.pvpMonitor = Boolean(patch.pvpMonitor);
     if (patch.pvpMonitorLevel !== undefined) next.pvpMonitorLevel = normalizePvpMonitorLevel(patch.pvpMonitorLevel);
-    if (patch.minPotions !== undefined) {
+    if (patch.minPotions != null) {
         const n = Number(patch.minPotions);
         if (Number.isFinite(n)) next.minPotions = next.targetPotions > 0 ? Math.max(1, Math.min(next.targetPotions, Math.round(n))) : 0;
-    } else {
+    } else if (Object.hasOwn(patch, 'minPotions') || patch.targetPotions !== undefined) {
         next.minPotions = next.targetPotions > 0 ? Math.min(next.targetPotions, Math.max(15, Math.round(next.targetPotions * 0.35))) : 0;
     }
     if (patch.targetRevives !== undefined) {
@@ -653,10 +653,10 @@ function normalizeConfigPatch(current, patch = {}) {
     } else if (patch.targetRevives !== undefined) {
         next.restockRevive = next.targetRevives > 0;
     }
-    if (patch.minRevives !== undefined) {
+    if (patch.minRevives != null) {
         const n = Number(patch.minRevives);
         if (Number.isFinite(n)) next.minRevives = next.targetRevives > 0 ? Math.max(1, Math.min(next.targetRevives, Math.round(n))) : 0;
-    } else {
+    } else if (Object.hasOwn(patch, 'minRevives') || patch.targetRevives !== undefined) {
         next.minRevives = next.targetRevives > 0 ? Math.min(next.targetRevives, Math.max(5, Math.round(next.targetRevives * 0.35))) : 0;
     }
     if (patch.dailyPassEnabled !== undefined) next.dailyPassEnabled = Boolean(patch.dailyPassEnabled);
@@ -981,7 +981,15 @@ function persistConfig(configPath, config) {
         out[key] = config[key];
     }
     mkdirSync(dirname(configPath), { recursive: true });
-    writeFileSync(configPath, JSON.stringify(sealConfigSecrets(out), null, 2) + '\n', 'utf8');
+    const content = JSON.stringify(sealConfigSecrets(out), null, 2) + '\n';
+    const temporaryPath = `${configPath}.${process.pid}.tmp`;
+    try {
+        writeFileSync(temporaryPath, content, { encoding: 'utf8', mode: 0o600 });
+        renameSync(temporaryPath, configPath);
+    } catch (error) {
+        try { unlinkSync(temporaryPath); } catch { /* preserva o erro original */ }
+        throw error;
+    }
 }
 
 function formatLogTime(tsMs) {
@@ -6613,7 +6621,9 @@ export function createHeadlessController(options = {}) {
         const prevSniperEnabled = Boolean(config.sniperEnabled);
         const prevSniperInterval = Number(config.sniperIntervalSec || 30);
         const prevTrainerEnabled = Boolean(config.trainerEnabled);
-        config = normalizeConfigPatch(config, patch);
+        const nextConfig = normalizeConfigPatch(config, patch);
+        persistConfig(configPath, nextConfig);
+        config = nextConfig;
         if (prevSniperEnabled !== Boolean(config.sniperEnabled) || prevSniperInterval !== Number(config.sniperIntervalSec || 30) || patch.sniperRules !== undefined) {
             if (config.sniperEnabled && (status === 'connected' || status === 'bridge')) {
                 scheduleSniperTimer();
@@ -6693,8 +6703,6 @@ export function createHeadlessController(options = {}) {
                 clearHuntGuideTimer();
             }
         }
-        persistConfig(configPath, config);
-
         if (config.browserProfile !== prevBrowserProfile) {
             if (loginAbortCtrl) {
                 try { loginAbortCtrl.abort(); } catch { /* ignore */ }
