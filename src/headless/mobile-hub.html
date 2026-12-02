@@ -1,0 +1,2979 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0c0c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Nexo PokeBot Mobile</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.png" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050607;
+      --bg-elev: #0b0c0c;
+      --card: #121418;
+      --card-2: #181b21;
+      --border: #232732;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --dim: #6b7280;
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.14);
+      --blue: #38bdf8;
+      --blue-soft: rgba(56, 189, 248, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.15);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.15);
+      --violet: #a855f7;
+      --violet-soft: rgba(168, 85, 247, 0.15);
+      --radius: 14px;
+      --radius-sm: 10px;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif;
+      font-size: 14px;
+      line-height: 1.4;
+      overscroll-behavior-y: contain;
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      color: var(--text);
+    }
+
+    select option {
+      background: #121418;
+      color: #f3f4f6;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Auth / Pairing overlay */
+    .auth-screen {
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: calc(20px + var(--safe-top)) 16px calc(24px + var(--safe-bottom));
+      background: radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.12), transparent 55%), var(--bg);
+    }
+
+    .auth-card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+
+    .auth-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .auth-brand img {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: #0b0c0c;
+      border: 1px solid var(--border);
+    }
+
+    .auth-brand h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.2px;
+    }
+
+    .auth-brand p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .pin-input {
+      width: 100%;
+      min-height: 56px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: 8px;
+      text-align: center;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .pin-input:focus {
+      border-color: var(--blue);
+    }
+
+    .auth-err {
+      font-size: 12px;
+      color: #fca5a5;
+      background: var(--red-soft);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+
+    /* App Shell */
+    .app-shell {
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      padding-bottom: calc(74px + var(--safe-bottom));
+    }
+
+    .top-header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(5, 6, 7, 0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: calc(10px + var(--safe-top)) 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .brand-mini {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .brand-mini img {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: -0.2px;
+      white-space: nowrap;
+    }
+
+    .role-badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--blue);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 155px;
+    }
+
+    .role-badge.mobile {
+      color: var(--green);
+      border-color: rgba(16, 185, 129, 0.35);
+      background: var(--green-soft);
+    }
+
+    .sync-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 32px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+      flex-shrink: 0;
+    }
+
+    .pulse-dot.stale {
+      background: var(--amber);
+      box-shadow: none;
+    }
+
+    .pulse-dot.off {
+      background: var(--red);
+      box-shadow: none;
+    }
+
+    /* 4-Account Switcher */
+    .acc-switcher {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    @media (max-width: 380px) {
+      .acc-switcher {
+        display: flex;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .acc-tab {
+        min-width: 110px;
+      }
+    }
+
+    .acc-tab {
+      min-height: 48px;
+      padding: 6px 8px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .acc-tab.active {
+      border-color: var(--blue);
+      background: rgba(56, 189, 248, 0.1);
+    }
+
+    .acc-top {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .st-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--dim);
+      flex-shrink: 0;
+    }
+
+    .st-dot.connected, .st-dot.bridge { background: var(--green); }
+    .st-dot.connecting { background: var(--blue); }
+    .st-dot.standby { background: var(--amber); }
+    .st-dot.error { background: var(--red); }
+    .st-dot.paused, .st-dot.disconnected { background: var(--dim); }
+
+    .acc-nick {
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .acc-sub {
+      font-size: 10px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Quick Action Bar */
+    .quick-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .quick-bar .btn {
+      flex: 1 1 auto;
+      min-height: 44px;
+    }
+
+    /* Buttons & Inputs */
+    .btn {
+      min-height: 44px;
+      padding: 8px 14px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: opacity 0.12s ease, transform 0.08s ease;
+    }
+
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+    .btn.sm { min-height: 38px; padding: 6px 11px; font-size: 12px; border-radius: 9px; }
+    .btn.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+    .btn.success { background: #059669; border-color: #10b981; color: #fff; }
+    .btn.warn { background: #b45309; border-color: #d97706; color: #fff; }
+    .btn.danger { background: #b91c1c; border-color: #ef4444; color: #fff; }
+    .btn.violet { background: #7e22ce; border-color: #9333ea; color: #fff; }
+    .btn.ghost { background: transparent; }
+
+    .input, .select, .textarea {
+      width: 100%;
+      min-height: 44px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      color: var(--text);
+      font-size: 15px;
+      outline: none;
+    }
+
+    .input:focus, .select:focus, .textarea:focus {
+      border-color: var(--blue);
+    }
+
+    .textarea {
+      min-height: 92px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      resize: vertical;
+    }
+
+    /* Main Content & Cards */
+    .main {
+      width: 100%;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--muted);
+    }
+
+    .muted { color: var(--muted); font-size: 12px; }
+
+    /* Active Pokemon Card */
+    .poke-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .poke-sprite {
+      width: 68px;
+      height: 68px;
+      border-radius: 14px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      overflow: hidden;
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--dim);
+    }
+
+    .poke-sprite img {
+      width: 64px;
+      height: 64px;
+      image-rendering: pixelated;
+    }
+
+    .poke-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .poke-name-line {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .poke-name {
+      font-size: 16px;
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hp-track {
+      height: 10px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .hp-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--green);
+      transition: width 0.25s ease;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    .badge.good { background: var(--green-soft); border-color: rgba(16, 185, 129, 0.35); color: #6ee7b7; }
+    .badge.warn { background: var(--amber-soft); border-color: rgba(245, 158, 11, 0.4); color: #fcd34d; }
+    .badge.danger { background: var(--red-soft); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5; }
+    .badge.info { background: var(--blue-soft); border-color: rgba(56, 189, 248, 0.35); color: #7dd3fc; }
+    .badge.violet { background: var(--violet-soft); border-color: rgba(168, 85, 247, 0.35); color: #d8b4fe; }
+
+    .alert-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      font-size: 12px;
+    }
+
+    .alert-pill.warn { background: var(--amber-soft); border-color: rgba(245, 158, 11, 0.4); color: #fde68a; }
+    .alert-pill.danger { background: var(--red-soft); border-color: rgba(239, 68, 68, 0.4); color: #fecaca; }
+    .alert-pill.good { background: var(--green-soft); border-color: rgba(16, 185, 129, 0.4); color: #a7f3d0; }
+
+    .alert-x {
+      min-width: 32px;
+      min-height: 32px;
+      border: 0;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.25);
+      color: inherit;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .hunt-picker {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .hunt-controls {
+      display: flex;
+      gap: 8px;
+    }
+
+    .hunt-controls .select { flex: 1; min-width: 0; }
+
+    details.rank-acc {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg-elev);
+      padding: 8px 10px;
+    }
+
+    details.rank-acc summary {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--blue);
+      list-style: none;
+    }
+
+    .rank-list {
+      margin-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .rank-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: var(--card);
+      border: 1px solid var(--border);
+    }
+
+    .rank-row.current {
+      border-color: var(--green);
+    }
+
+    /* Intel & Chocadeira */
+    .intel-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    @media (max-width: 420px) {
+      .intel-grid { grid-template-columns: 1fr; }
+    }
+
+    .intel-box {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .intel-box small { color: var(--muted); font-size: 11px; }
+    .intel-box b { font-size: 13px; }
+
+    .inc-slots {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .inc-slot {
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+    }
+
+    .inc-slot.ready {
+      border-color: var(--green);
+      background: var(--green-soft);
+    }
+
+    /* KPI 2x3 */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .kpi-card {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .kpi-card .lbl {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--muted);
+    }
+
+    .kpi-card .val {
+      font-size: 18px;
+      font-weight: 800;
+    }
+
+    .kpi-card .sub {
+      font-size: 11px;
+      color: var(--blue);
+    }
+
+    /* Lives Bars */
+    .live-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .live-bar-row {
+      display: grid;
+      grid-template-columns: 76px 1fr 56px;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .bar-track {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      background: var(--violet);
+      transition: width 0.25s ease;
+    }
+
+    .bar-fill.kick { background: var(--green); }
+
+    /* Logs */
+    .log-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+
+    .log-item {
+      padding: 7px 9px;
+      border-radius: 8px;
+      background: var(--bg-elev);
+      border-left: 3px solid var(--border);
+      font-size: 12px;
+      word-break: break-word;
+    }
+
+    .log-item.ok { border-left-color: var(--green); color: #a7f3d0; }
+    .log-item.warn { border-left-color: var(--amber); color: #fde68a; }
+    .log-item.error { border-left-color: var(--red); color: #fecaca; }
+    .log-item.catch { border-left-color: var(--blue); color: #bae6fd; }
+    .log-item.live { border-left-color: var(--violet); color: #e9d5ff; }
+    .log-item.shiny, .log-item.reward { border-left-color: #facc15; color: #fef08a; font-weight: 700; }
+
+    /* Automacao */
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .preset-chip {
+      min-height: 40px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .preset-chip:active { background: rgba(56, 189, 248, 0.16); border-color: var(--blue); }
+
+    .seg-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+      gap: 6px;
+    }
+
+    .seg-btn {
+      min-height: 42px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: center;
+    }
+
+    .seg-btn.active {
+      background: var(--blue-soft);
+      border-color: var(--blue);
+      color: var(--text);
+    }
+
+    /* Switch rows */
+    .switch-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .switch-row {
+      min-height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 4px;
+      border-bottom: 1px solid rgba(35, 39, 50, 0.65);
+      cursor: pointer;
+    }
+
+    .switch-row:last-child { border-bottom: 0; }
+
+    .switch-lbl {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .switch-lbl b { font-size: 13px; font-weight: 600; }
+    .switch-lbl small { font-size: 11px; color: var(--muted); }
+
+    .switch {
+      position: relative;
+      width: 48px;
+      height: 28px;
+      flex-shrink: 0;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+      position: absolute;
+    }
+
+    .slider {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: #272b36;
+      border: 1px solid var(--border);
+      transition: background 0.18s ease, border-color 0.18s ease;
+    }
+
+    .slider::before {
+      content: '';
+      position: absolute;
+      width: 22px;
+      height: 22px;
+      left: 2px;
+      top: 2px;
+      border-radius: 50%;
+      background: #e5e7eb;
+      transition: transform 0.18s ease;
+    }
+
+    .switch input:checked + .slider {
+      background: var(--green);
+      border-color: var(--green);
+    }
+
+    .switch input:checked + .slider::before {
+      transform: translateX(20px);
+      background: #fff;
+    }
+
+    .actions-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    /* Eventos & PvP */
+    .event-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px;
+      border-radius: 10px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+    }
+
+    .event-info {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .boss-card {
+      padding: 10px;
+      border-radius: 10px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .boss-acts {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Bottom Navigation */
+    .bottom-nav {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 40;
+      background: rgba(11, 12, 12, 0.96);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-top: 1px solid var(--border);
+      padding: 6px 8px calc(6px + var(--safe-bottom));
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .nav-btn {
+      min-height: 48px;
+      border: 0;
+      border-radius: 12px;
+      background: transparent;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .nav-btn svg {
+      width: 20px;
+      height: 20px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .nav-btn.active {
+      color: var(--blue);
+      background: rgba(56, 189, 248, 0.1);
+    }
+
+    /* Toast */
+    .toast-host {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: calc(76px + var(--safe-bottom));
+      z-index: 60;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+      max-width: 500px;
+      margin: 0 auto;
+    }
+
+    .toast {
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: #181c24;
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6);
+      pointer-events: auto;
+    }
+
+    .toast.ok { border-color: rgba(16, 185, 129, 0.6); color: #a7f3d0; }
+    .toast.warn { border-color: rgba(245, 158, 11, 0.6); color: #fde68a; }
+    .toast.error { border-color: rgba(239, 68, 68, 0.6); color: #fecaca; }
+  </style>
+</head>
+<body>
+  <section id="authScreen" class="auth-screen hidden">
+    <form id="pinForm" class="auth-card">
+      <div class="auth-brand">
+        <img src="/icon.png" alt="Nexo PokeBot" onerror="this.style.display='none'" />
+        <div>
+          <h1>Nexo PokeBot</h1>
+          <p id="authSubtitle">Digite o PIN de 6 dígitos para parear</p>
+        </div>
+      </div>
+      <input id="pinInput" class="pin-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" aria-label="PIN de 6 dígitos" required />
+      <div id="authError" class="auth-err hidden" role="alert"></div>
+      <button id="btnConnectPin" class="btn primary" type="submit">Conectar</button>
+    </form>
+  </section>
+
+  <div id="appShell" class="app-shell hidden">
+    <header class="top-header">
+      <div class="header-row">
+        <div class="brand-mini">
+          <img src="/icon.png" alt="Nexo" onerror="this.style.display='none'" />
+          <span class="brand-title">Nexo PokeBot</span>
+          <span id="roleBadge" class="role-badge">Conectando</span>
+        </div>
+        <button id="btnManualRefresh" type="button" class="sync-pill" title="Atualizar agora">
+          <span id="syncDot" class="pulse-dot"></span>
+          <span id="syncLabel">Ao vivo</span>
+        </button>
+      </div>
+
+      <div id="accSwitcher" class="acc-switcher" role="tablist" aria-label="Selecionar conta"></div>
+
+      <div class="quick-bar">
+        <button id="btnStartPause" type="button" class="btn success">Iniciar</button>
+        <button id="btnGoCenter" type="button" class="btn">Centro</button>
+        <button id="btnClaimAll" type="button" class="btn warn hidden">Resgatar tudo</button>
+      </div>
+    </header>
+
+    <main class="main">
+      <!-- TAB GERAL -->
+      <section id="tabGeral" class="tab-pane">
+        <div id="alertsStack" style="display:flex;flex-direction:column;gap:6px;"></div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Pokémon Ativo &amp; Hunt</h2>
+            <span id="trainerGoldBadge" class="badge">0 gold</span>
+          </div>
+          <div class="poke-row">
+            <div id="pokeSprite" class="poke-sprite">?</div>
+            <div class="poke-meta">
+              <div class="poke-name-line">
+                <span id="pokeName" class="poke-name">-</span>
+                <span id="pokeHpTxt" class="muted">0/0 HP</span>
+              </div>
+              <div class="hp-track"><div id="pokeHpFill" class="hp-fill"></div></div>
+              <div id="huntStatusLine" class="muted">Hunt: -</div>
+            </div>
+          </div>
+
+          <div id="pendingHuntBanner" class="alert-pill warn hidden">
+            <span id="pendingHuntText">Troca agendada</span>
+            <button id="btnCancelPendingHunt" type="button" class="btn sm">Cancelar</button>
+          </div>
+
+          <div id="huntGuideLine" class="badge info hidden"></div>
+
+          <details id="huntRankDetails" class="rank-acc hidden">
+            <summary id="huntRankSummary">Ranking /hunt nativo</summary>
+            <div id="huntRankList" class="rank-list"></div>
+          </details>
+
+          <div class="hunt-picker">
+            <input id="huntFilterInput" class="input" type="search" placeholder="Filtrar hunt por nome ou área..." aria-label="Filtrar hunt" />
+            <div class="hunt-controls">
+              <select id="huntSelect" class="select" aria-label="Selecionar hunt">
+                <option value="">Carregando hunts...</option>
+              </select>
+              <button id="btnChangeHunt" type="button" class="btn primary">Trocar</button>
+            </div>
+          </div>
+
+          <div id="outlandTierRow" class="hunt-controls hidden">
+            <select id="outlandTierSelect" class="select" aria-label="Outland Tier"></select>
+            <span id="outlandTierHint" class="badge warn"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Inteligência de Farm</h2>
+            <span id="seasonalBadge" class="badge hidden">Dia Sazonal</span>
+          </div>
+          <div class="intel-grid">
+            <div class="intel-box">
+              <small>Pity Shiny Lure</small>
+              <b id="pityMain">Inativo</b>
+              <small id="pitySub">-</small>
+            </div>
+            <div class="intel-box">
+              <small>Degrau Ovo Shiny</small>
+              <b id="eggMain">-</b>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                <small id="eggSub">-</small>
+                <button id="btnCraftShinyEgg" type="button" class="btn sm primary hidden">Fabricar</button>
+              </div>
+            </div>
+            <div class="intel-box">
+              <small>Depot / Coleção</small>
+              <b id="capMain">0 / 3.000</b>
+              <small id="capSub">-</small>
+            </div>
+            <div class="intel-box">
+              <small>Top Catch / Pokédex</small>
+              <b id="colMain">-</b>
+              <small id="colSub">-</small>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Chocadeira</h2>
+            <button id="btnIncubatorRun" type="button" class="btn sm primary">Chocar agora</button>
+          </div>
+          <div id="incStatusLine" class="muted">Slots: 0/1</div>
+          <div id="incSlotsGrid" class="inc-slots"></div>
+          <div id="incBagLine" class="muted">Ovos na mochila: Shiny 0 | P4 0 | P3 0 | P2 0</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Desempenho da Sessão</h2>
+            <button id="btnResetStats" type="button" class="btn sm">Zerar</button>
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="lbl">XP / hora</span>
+              <span id="kXpRate" class="val">0/h</span>
+              <span id="kXpTotal" class="sub">Total: 0</span>
+            </div>
+            <div class="kpi-card">
+              <span class="lbl">Lucro / hora</span>
+              <span id="kGoldRate" class="val">0/h</span>
+              <span id="kGoldTotal" class="sub">Liq: 0</span>
+            </div>
+            <div class="kpi-card">
+              <span class="lbl">Abates</span>
+              <span id="kKills" class="val">0</span>
+              <span id="kKillsRate" class="sub">0/min</span>
+            </div>
+            <div class="kpi-card">
+              <span class="lbl">Capturas</span>
+              <span id="kCaps" class="val">0</span>
+              <span id="kBalls" class="sub">0 bolas</span>
+            </div>
+            <div class="kpi-card">
+              <span class="lbl">Shinies</span>
+              <span id="kShinies" class="val">0 / 0</span>
+              <span class="sub">cap / vistos</span>
+            </div>
+            <div class="kpi-card">
+              <span class="lbl">Tempo / abate</span>
+              <span id="kAvgKill" class="val">-</span>
+              <span id="kCatchPct" class="sub">0% acerto</span>
+            </div>
+          </div>
+          <div id="sessionRollsRow" class="badge-row hidden"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Buffs das Lives (Twitch &amp; Kick)</h2>
+            <div style="display:flex;gap:6px;">
+              <button id="btnRefreshLives" type="button" class="btn sm">Atualizar</button>
+              <button id="btnRunLivesCard" type="button" class="btn sm violet">Rodar</button>
+            </div>
+          </div>
+          <div id="livesMetaLine" class="muted">Lives: aguardando...</div>
+          <div id="livesBars" class="live-group"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Últimos Eventos</h2>
+            <span id="logCountBadge" class="muted">0</span>
+          </div>
+          <div id="logList" class="log-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB AUTOMACAO -->
+      <section id="tabAutomacao" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Perfis de Farm (1-tap)</h2>
+          </div>
+          <div id="presetChips" class="chip-row">
+            <button type="button" class="preset-chip" data-preset="topcatch">Top Catch</button>
+            <button type="button" class="preset-chip" data-preset="outland">Outland Lucro</button>
+            <button type="button" class="preset-chip" data-preset="shiny">Shiny &amp; Safari</button>
+            <button type="button" class="preset-chip" data-preset="afk">Madrugada AFK</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Objetivo de Coleção &amp; /hunt</h2>
+          <div id="objectiveSeg" class="seg-grid">
+            <button type="button" class="seg-btn" data-obj="off">Normal</button>
+            <button type="button" class="seg-btn" data-obj="pokedex">Pokédex</button>
+            <button type="button" class="seg-btn" data-obj="topcatch">Top Catch</button>
+            <button type="button" class="seg-btn" data-obj="bestiary">Bestiário</button>
+            <button type="button" class="seg-btn" data-obj="team-pvp">Time PvP</button>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px;">
+            <div>
+              <label for="cfgObjectiveFocus" class="muted" style="display:block;margin-bottom:4px;">Trajeto /hunt</label>
+              <select id="cfgObjectiveFocus" class="select">
+                <option value="xp">XP/h</option>
+                <option value="ouro">Ouro/h</option>
+                <option value="shiny">Shiny/h</option>
+                <option value="fast">Mais rápido</option>
+              </select>
+            </div>
+            <div>
+              <label for="cfgGuideMode" class="muted" style="display:block;margin-bottom:4px;">Acompanhamento /hunt</label>
+              <select id="cfgGuideMode" class="select">
+                <option value="off">Desligado (off)</option>
+                <option value="notify">Avisar (notify)</option>
+                <option value="auto">Auto (auto)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Ações Rápidas</h2>
+          </div>
+          <div class="actions-grid">
+            <button type="button" class="btn" data-quick-action="restock-now">Repor itens</button>
+            <button type="button" class="btn" data-quick-action="claim-pass">Passe</button>
+            <button type="button" class="btn" data-quick-action="roll-prey">Prey</button>
+            <button type="button" class="btn" data-quick-action="run-lives">Lives</button>
+            <button type="button" class="btn" data-quick-action="sacrifice-run">Sacrifício</button>
+            <button type="button" class="btn" data-quick-action="oferenda-run">Oferenda 5/5</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Rotinas Automáticas</h2>
+            <span class="muted">Salva ao tocar</span>
+          </div>
+          <div id="switchesList" class="switch-list"></div>
+          <div style="margin-top:6px;">
+            <label for="cfgAutoBossPrize" class="muted" style="display:block;margin-bottom:4px;">Prêmio prioritário do Auto-Boss</label>
+            <select id="cfgAutoBossPrize" class="select">
+              <option value="mega">Fragmento Mega</option>
+              <option value="tm">TM</option>
+              <option value="tickets">Tickets</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB EVENTOS -->
+      <section id="tabEventos" class="tab-pane hidden">
+        <div class="card">
+          <h2 class="card-title">Agenda &amp; Raid</h2>
+          <div id="agendaHost" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Safari &amp; Místico</h2>
+          <div id="safariHost" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Bosses do Dia</h2>
+            <span id="bossRotMeta" class="muted">-</span>
+          </div>
+          <div id="bossHost" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Ginásios</h2>
+            <button id="btnGymInfo" type="button" class="btn sm">Atualizar</button>
+          </div>
+          <div id="gymHost" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Montar Time PvP</h2>
+            <button id="btnApplyPvpTeam" type="button" class="btn sm primary">Aplicar time no PvP</button>
+          </div>
+          <div id="pvpTeamHost" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+      </section>
+
+      <!-- TAB SYNC / PC -->
+      <section id="tabSync" class="tab-pane hidden">
+        <div id="mobilePeerCard" class="card hidden">
+          <div class="card-head">
+            <h2 class="card-title">Sincronia Wi-Fi com o PC</h2>
+            <span id="peerStatusBadge" class="badge">Offline</span>
+          </div>
+          <div id="peerInfoLine" class="muted">Conecte este celular ao Nexo PokeBot rodando no PC na mesma rede Wi-Fi.</div>
+
+          <input id="peerQrInput" class="input" type="text" placeholder="Cole a URL do QR (http://192.168.x.x:17899/?pair=...)" aria-label="URL do QR do PC" />
+          <div style="display:grid;grid-template-columns:1.4fr 1fr;gap:8px;">
+            <input id="peerUrlInput" class="input" type="url" placeholder="IP/URL do PC (ex: http://192.168.0.10:17899)" aria-label="URL do PC" />
+            <input id="peerPinInput" class="input" type="text" inputmode="numeric" maxlength="6" placeholder="PIN 6 dig." aria-label="PIN do PC" />
+          </div>
+          <button id="btnPeerConnect" type="button" class="btn primary">Parear com PC</button>
+
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+            <button id="btnPullHandoff" type="button" class="btn success">
+              PC -> Celular (Assumir farm no celular)
+            </button>
+            <button id="btnPushHandoff" type="button" class="btn warn">
+              Celular -> PC (Devolver farm para o PC)
+            </button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <button id="btnPullCopy" type="button" class="btn sm">Só copiar do PC</button>
+              <button id="btnPushCopy" type="button" class="btn sm">Só enviar pro PC</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="pcRoleCard" class="card hidden">
+          <div class="card-head">
+            <h2 class="card-title">Controle Remoto do PC</h2>
+            <span class="badge info">PC Hub</span>
+          </div>
+          <p class="muted" style="margin:0;">
+            Você está controlando remotamente o Hub do PC pelo navegador do celular. Para rodar 100% independente no Android (Termux), exporte o pacote <code>nexo-sync-v1</code> abaixo e importe no daemon mobile.
+          </p>
+          <button id="btnPcQuickExport" type="button" class="btn primary">Copiar pacote nexo-sync-v1 para Termux</button>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Sessão Manual / Backup Offline (nexo-sync-v1)</h2>
+          <label class="switch-row" style="min-height:40px;">
+            <span class="switch-lbl">
+              <b>Pausar origem ao exportar</b>
+              <small>Evita conflito de duas conexões simultâneas na mesma conta</small>
+            </span>
+            <span class="switch">
+              <input id="chkPauseSourceExport" type="checkbox" />
+              <span class="slider"></span>
+            </span>
+          </label>
+          <button id="btnExportBundle" type="button" class="btn">Exportar JSON das 4 contas</button>
+
+          <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+            <label for="bundleInput" class="muted">Importar pacote JSON (cole o texto ou selecione arquivo .json)</label>
+            <textarea id="bundleInput" class="textarea" placeholder='{"format":"nexo-sync-v1",...}'></textarea>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <label class="btn sm" style="cursor:pointer;">
+                Selecionar arquivo .json
+                <input id="bundleFileInput" type="file" accept=".json,application/json" style="display:none;" />
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px;">
+                <input id="chkAutoStartImport" type="checkbox" checked /> Auto-iniciar contas
+              </label>
+            </div>
+            <button id="btnImportBundle" type="button" class="btn primary">Importar pacote JSON</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 id="manualAccTitle" class="card-title">Credenciais Rápidas (Conta 1)</h2>
+          <textarea id="rawSessionInput" class="textarea" placeholder="Cole o JSON da sessão PokeIdle ou token JWT..."></textarea>
+          <button id="btnImportRawSession" type="button" class="btn">Colar Sessão PokeIdle</button>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px;">
+            <input id="twTokenInput" class="input" type="password" placeholder="Twitch auth-token" aria-label="Twitch auth-token" />
+            <input id="kkTokenInput" class="input" type="password" placeholder="Kick session_token" aria-label="Kick session_token" />
+          </div>
+          <button id="btnImportLiveTokens" type="button" class="btn violet">Salvar Tokens Twitch / Kick</button>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Navegação principal">
+      <button type="button" class="nav-btn active" data-tab="geral">
+        <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+        <span>Geral</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="automacao">
+        <svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Automação</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="eventos">
+        <svg viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg>
+        <span>Eventos</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="sync">
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15.5-6.3L3 8m0-5v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.3L21 16m0 5v-5h-5"/></svg>
+        <span>Sync / PC</span>
+      </button>
+    </nav>
+  </div>
+
+  <div id="toastHost" class="toast-host" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const TOKEN_KEY = 'nexo.mobile.token';
+      const DISMISSED_ALERTS_KEY = 'nexo.mobile.dismissedAlerts.v1';
+      const ACTIVE_ACC_KEY = 'nexo.mobile.activeAccount';
+      const ACTIVE_TAB_KEY = 'nexo.mobile.activeTab';
+
+      const FARM_PRESETS = {
+        topcatch: {
+          label: 'Top Catch',
+          config: { farmObjective: 'topcatch', farmObjectiveFocus: 'fast', huntGuideMode: 'auto', caidosEnabled: true, ballEconomy: false, preferredBall: 'auto', restockEnabled: true },
+        },
+        outland: {
+          label: 'Outland Lucro',
+          config: { farmObjective: 'off', huntGuideMetric: 'ouro', huntGuideMode: 'auto', caidosEnabled: true, ballEconomy: true, autoCraftShinyEgg: true, autoExtendListings: true, autoOptimizeGear: true },
+        },
+        shiny: {
+          label: 'Shiny & Safari',
+          config: { farmObjective: 'off', huntGuideMetric: 'shiny', huntGuideMode: 'auto', caidosEnabled: true, ballEconomy: false, preferredBall: 'ultra', autoCraftShinyEgg: true, autoMisticoEnter: true },
+        },
+        afk: {
+          label: 'Madrugada AFK',
+          config: { caidosEnabled: true, ensureNativeAutoHeal: true, restockEnabled: true, minGoldReserve: 250000, targetPotions: 80, targetRevives: 40, ballEconomy: true, standbyOn4001: true, autoCraftShinyEgg: true },
+        },
+      };
+
+      const SWITCH_DEFS = [
+        { key: 'caidosEnabled', label: 'Capturar caídos', sub: 'Joga Pokébola automaticamente nos derrotados e Shinies' },
+        { key: 'ensureNativeAutoHeal', label: 'Cura/Revive do jogo', sub: 'Mantém auto-potion e auto-revive nativos ligados' },
+        { key: 'restockEnabled', label: 'Repor itens', sub: 'Compra Pokébolas, Poções e Revives no mercado' },
+        { key: 'dailyPassEnabled', label: 'Passe diário', sub: 'Resgata o passe automaticamente quando disponível' },
+        { key: 'preyEnabled', label: 'Prey diário', sub: 'Rola o bônus Prey diariamente' },
+        { key: 'incubatorEnabled', label: 'Auto-Chocadeira', sub: 'Coloca ovos da mochila nos slots livres' },
+        { key: 'pvpQueue', label: 'Fila PvP', sub: 'Entra e retorna para a fila ranqueada' },
+        { key: 'ballEconomy', label: 'Economizar Pokébolas', sub: 'Usa bolas mais baratas (pode escapar shiny)' },
+        { key: 'autoCraftShinyEgg', label: 'Auto-Ovo Shiny', sub: 'Fabrica Ovo Shiny ao juntar 10 fragmentos' },
+        { key: 'autoSacrificeRedeem', label: 'Auto-Sacrifício', sub: 'Resgata a barra de Sacrifício automaticamente' },
+        { key: 'autoOferendaOnFull', label: 'Auto-Oferenda 5/5', sub: 'Gira Oferenda ao fechar 5/5 elegíveis' },
+        { key: 'autoOptimizeGear', label: 'Auto-Bike/Casas', sub: 'Equipa melhor Bicicleta e otimiza Casas' },
+        { key: 'autoSeasonalSwap', label: 'Auto-Dia Sazonal', sub: 'Troca para Pokémon com bônus sazonal no mapa' },
+        { key: 'autoTeamManage', label: 'Auto-Gestão Equipe', sub: 'Protege equipe por HP, nível e fraqueza' },
+        { key: 'revivePotionCombo', label: 'Combo Revive+Poção', sub: 'Usa Poção logo após Revive normal', defaultTrue: true },
+        { key: 'autoPokedexEvolve', label: 'Auto-Evolução Pokédex', sub: 'Evolui espécies pendentes na Pokédex' },
+        { key: 'autoBossEnabled', label: 'Auto-Boss', sub: 'Entra na rotação diária de Boss das 18h BRT' },
+        { key: 'autoSafariSmart', label: 'Auto-Safari 6x', sub: 'Entra com lote de 6 tickets quando buffado' },
+        { key: 'autoRaidEnroll', label: 'Auto-Raid', sub: 'Inscreve automaticamente na Raid (segunda 16h)' },
+        { key: 'liveEnabled', label: 'Lives', sub: 'Coleta e resgata recompensas Twitch e Kick' },
+      ];
+
+      const GYM_TYPES = ['normal', 'fire', 'water', 'grass', 'electric', 'ice', 'fighting', 'poison', 'ground', 'flying', 'psychic', 'bug', 'rock', 'ghost', 'dragon', 'dark', 'steel', 'fairy'];
+
+      const state = {
+        token: safeLsGet(TOKEN_KEY, ''),
+        info: null,
+        role: 'pc',
+        deviceName: '',
+        activeAccount: clampAccount(safeLsGet(ACTIVE_ACC_KEY, '1')),
+        activeTab: validateTab(safeLsGet(ACTIVE_TAB_KEY, 'geral')),
+        accounts: {},
+        accountsSummary: null,
+        peer: null,
+        huntsByAcc: {},
+        huntsLoadingAcc: null,
+        dismissedAlerts: loadDismissedAlerts(),
+        lastSpriteKey: '',
+        lastSyncAt: 0,
+        pollTimer: null,
+        pollInFlight: false,
+        syncError: false,
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      function safeLsGet(key, fallback = '') {
+        try {
+          const v = localStorage.getItem(key);
+          return v === null ? fallback : v;
+        } catch {
+          return fallback;
+        }
+      }
+
+      function safeLsSet(key, val) {
+        try {
+          localStorage.setItem(key, String(val));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+
+      function safeLsDel(key) {
+        try {
+          localStorage.removeItem(key);
+        } catch {
+          // ignore
+        }
+      }
+
+      function loadDismissedAlerts() {
+        try {
+          const raw = JSON.parse(safeLsGet(DISMISSED_ALERTS_KEY, '[]'));
+          return new Set(Array.isArray(raw) ? raw.map(String) : []);
+        } catch {
+          return new Set();
+        }
+      }
+
+      function saveDismissedAlerts() {
+        safeLsSet(DISMISSED_ALERTS_KEY, JSON.stringify([...state.dismissedAlerts].slice(-80)));
+      }
+
+      function clampAccount(v) {
+        const n = Number(v);
+        return n >= 1 && n <= 4 ? String(Math.floor(n)) : '1';
+      }
+
+      function validateTab(t) {
+        return ['geral', 'automacao', 'eventos', 'sync'].includes(t) ? t : 'geral';
+      }
+
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function safeNum(v, fallback = 0) {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fallback;
+      }
+
+      function fmtNum(v) {
+        return Math.round(safeNum(v, 0)).toLocaleString('pt-BR');
+      }
+
+      function fmtCompact(v) {
+        const n = safeNum(v, 0);
+        const abs = Math.abs(n);
+        const sign = n < 0 ? '-' : '';
+        if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(2).replace('.', ',')}B`;
+        if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(2).replace('.', ',')}M`;
+        if (abs >= 1e3) return `${sign}${(abs / 1e3).toFixed(1).replace('.', ',')}k`;
+        return `${sign}${fmtNum(abs)}`;
+      }
+
+      function fmtDec(v, digits = 1) {
+        const n = safeNum(v, 0);
+        return n.toFixed(digits).replace('.', ',');
+      }
+
+      function fmtBonusMins(mins) {
+        const m = Math.max(0, Math.floor(safeNum(mins, 0)));
+        if (m <= 0) return 'off';
+        const h = Math.floor(m / 60);
+        const r = m % 60;
+        return h > 0 ? `${h}h${String(r).padStart(2, '0')}m` : `${r}m`;
+      }
+
+      function fmtCountdown(targetMs) {
+        const ts = safeNum(targetMs, 0);
+        if (ts <= 0) return '';
+        const diff = Math.max(0, Math.floor((ts - Date.now()) / 1000));
+        if (diff <= 0) return 'agora';
+        const d = Math.floor(diff / 86400);
+        const h = Math.floor((diff % 86400) / 3600);
+        const m = Math.floor((diff % 3600) / 60);
+        const s = diff % 60;
+        if (d > 0) return `${d}d ${h}h`;
+        if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+        if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+        return `${s}s`;
+      }
+
+      function fmtRemainingMs(ms) {
+        const rem = Math.max(0, Math.floor(safeNum(ms, 0) / 1000));
+        if (rem <= 0) return 'pronto';
+        const h = Math.floor(rem / 3600);
+        const m = Math.floor((rem % 3600) / 60);
+        const s = rem % 60;
+        if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+        if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+        return `${s}s`;
+      }
+
+      function showToast(text, kind = 'ok') {
+        const host = $('toastHost');
+        if (!host) return;
+        const el = document.createElement('div');
+        el.className = `toast ${kind}`;
+        el.textContent = String(text || '');
+        host.appendChild(el);
+        setTimeout(() => el.remove(), 3400);
+      }
+
+      async function api(path, opts = {}) {
+        const headers = { ...(opts.headers || {}) };
+        if (state.token && !opts.skipAuth) {
+          headers.Authorization = `Bearer ${state.token}`;
+        }
+        let body = opts.body;
+        if (body !== undefined && typeof body !== 'string') {
+          headers['Content-Type'] = 'application/json';
+          body = JSON.stringify(body);
+        }
+        const res = await fetch(path, {
+          method: opts.method || 'GET',
+          headers,
+          body,
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.status === 401 && !opts.skipAuth) {
+          throw Object.assign(new Error(json.error || 'Sessão expirada'), { status: 401 });
+        }
+        if (!res.ok || json.ok === false) {
+          throw new Error(json.error || `Erro HTTP ${res.status}`);
+        }
+        return json;
+      }
+
+      function isLoopbackHost() {
+        return location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+      }
+
+      function showAuthScreen(message = '') {
+        stopPolling();
+        $('appShell').classList.add('hidden');
+        $('authScreen').classList.remove('hidden');
+        const err = $('authError');
+        if (message) {
+          err.textContent = message;
+          err.classList.remove('hidden');
+        } else {
+          err.classList.add('hidden');
+        }
+      }
+
+      function showAppShell() {
+        $('authScreen').classList.add('hidden');
+        $('appShell').classList.remove('hidden');
+      }
+
+      async function bootstrap() {
+        registerServiceWorker();
+        buildStaticSwitches();
+        bindEvents();
+        selectTab(state.activeTab, false);
+
+        try {
+          state.info = await api('/api/info', { skipAuth: true });
+          state.role = state.info.role || 'pc';
+          state.deviceName = state.info.deviceName || '';
+        } catch {
+          state.info = null;
+        }
+
+        const params = new URLSearchParams(location.search);
+        const pairCode = params.get('pair');
+        if (pairCode) {
+          try {
+            const paired = await api('/api/pair', {
+              method: 'POST',
+              skipAuth: true,
+              body: { pairCode },
+            });
+            if (paired.token) {
+              state.token = paired.token;
+              safeLsSet(TOKEN_KEY, paired.token);
+            }
+            if (paired.role) state.role = paired.role;
+            if (paired.deviceName) state.deviceName = paired.deviceName;
+            history.replaceState({}, '', location.pathname + location.hash);
+          } catch (e) {
+            history.replaceState({}, '', location.pathname + location.hash);
+            showAuthScreen(e.message || 'Código de pareamento inválido ou expirado.');
+            return;
+          }
+        }
+
+        if (state.token) {
+          try {
+            await fetchSnapshotsOnce();
+            enterApp();
+            return;
+          } catch (e) {
+            if (e.status === 401) {
+              state.token = '';
+              safeLsDel(TOKEN_KEY);
+            } else {
+              enterApp();
+              return;
+            }
+          }
+        }
+
+        if (isLoopbackHost()) {
+          try {
+            const local = await api('/api/local-token', { skipAuth: true });
+            if (local.token) {
+              state.token = local.token;
+              safeLsSet(TOKEN_KEY, local.token);
+              if (local.role) state.role = local.role;
+              if (local.deviceName) state.deviceName = local.deviceName;
+              await fetchSnapshotsOnce();
+              enterApp();
+              return;
+            }
+          } catch {
+            // fallback to PIN form
+          }
+        }
+
+        if (state.info && state.info.authRequired === false) {
+          try {
+            await fetchSnapshotsOnce();
+            enterApp();
+            return;
+          } catch {
+            // fallback to PIN form
+          }
+        }
+
+        showAuthScreen();
+      }
+
+      function registerServiceWorker() {
+        if (!('serviceWorker' in navigator)) return;
+        if (window.isSecureContext || isLoopbackHost()) {
+          navigator.serviceWorker.register('/sw.js').catch(() => {});
+        }
+      }
+
+      function enterApp() {
+        showAppShell();
+        renderAll();
+        ensureHuntsForActiveAccount();
+        if (state.role === 'mobile') void refreshPeerStatus();
+        startPolling();
+      }
+
+      function stopPolling() {
+        if (state.pollTimer) {
+          clearTimeout(state.pollTimer);
+          state.pollTimer = null;
+        }
+      }
+
+      function startPolling() {
+        stopPolling();
+        const loop = async () => {
+          if (!state.pollInFlight) {
+            try {
+              await fetchSnapshotsOnce();
+              renderAll();
+            } catch (e) {
+              if (e.status === 401) {
+                if (isLoopbackHost()) {
+                  try {
+                    const local = await api('/api/local-token', { skipAuth: true });
+                    if (local.token) {
+                      state.token = local.token;
+                      safeLsSet(TOKEN_KEY, local.token);
+                      await fetchSnapshotsOnce();
+                      renderAll();
+                    } else {
+                      state.token = '';
+                      safeLsDel(TOKEN_KEY);
+                      showAuthScreen('Sessão expirada. Informe o PIN novamente.');
+                      return;
+                    }
+                  } catch {
+                    state.token = '';
+                    safeLsDel(TOKEN_KEY);
+                    showAuthScreen('Sessão expirada. Informe o PIN novamente.');
+                    return;
+                  }
+                } else {
+                  state.token = '';
+                  safeLsDel(TOKEN_KEY);
+                  showAuthScreen('Sessão expirada. Informe o PIN novamente.');
+                  return;
+                }
+              } else {
+                state.syncError = true;
+                renderSyncIndicator();
+              }
+            }
+          }
+          state.pollTimer = setTimeout(loop, 2200);
+        };
+        state.pollTimer = setTimeout(loop, 2200);
+      }
+
+      async function fetchSnapshotsOnce() {
+        state.pollInFlight = true;
+        try {
+          const data = await api('/api/snapshots');
+          state.accounts = data.accounts || {};
+          state.accountsSummary = data.accountsSummary || null;
+          if (data.role) state.role = data.role;
+          if (data.deviceName) state.deviceName = data.deviceName;
+          if (data.peer !== undefined) state.peer = data.peer;
+          state.lastSyncAt = Date.now();
+          state.syncError = false;
+        } finally {
+          state.pollInFlight = false;
+        }
+      }
+
+      async function refreshPeerStatus() {
+        if (state.role !== 'mobile') return;
+        try {
+          const res = await api('/api/peer/status');
+          state.peer = res;
+          renderSyncTab();
+        } catch {
+          // ignore transient peer error
+        }
+      }
+
+      async function ensureHuntsForActiveAccount() {
+        const acc = state.activeAccount;
+        if (state.huntsByAcc[acc] || state.huntsLoadingAcc === acc) return;
+        const snap = getActiveSnapshot();
+        if (Array.isArray(snap?.hunts) && snap.hunts.length > 0) {
+          state.huntsByAcc[acc] = snap.hunts;
+          renderHuntDropdown();
+          return;
+        }
+        state.huntsLoadingAcc = acc;
+        try {
+          const res = await api(`/api/hunts?account=${encodeURIComponent(acc)}`);
+          if (Array.isArray(res.hunts)) {
+            state.huntsByAcc[acc] = res.hunts;
+            if (state.activeAccount === acc) renderHuntDropdown();
+          }
+        } catch {
+          // ignore lazy load failure
+        } finally {
+          if (state.huntsLoadingAcc === acc) state.huntsLoadingAcc = null;
+        }
+      }
+
+      async function sendAction(action, payload = {}, okToast = '') {
+        try {
+          const res = await api('/api/action', {
+            method: 'POST',
+            body: { account: Number(state.activeAccount), action, payload },
+          });
+          if (okToast) showToast(okToast, 'ok');
+          await fetchSnapshotsOnce().catch(() => {});
+          renderAll();
+          return res;
+        } catch (e) {
+          showToast(e.message || `Falha em ${action}`, 'error');
+          return null;
+        }
+      }
+
+      function getActiveSnapshot() {
+        return state.accounts?.[state.activeAccount] || null;
+      }
+
+      function selectAccount(acc) {
+        const next = clampAccount(acc);
+        if (state.activeAccount === next) return;
+        state.activeAccount = next;
+        state.lastSpriteKey = '';
+        safeLsSet(ACTIVE_ACC_KEY, next);
+        renderAll();
+        void ensureHuntsForActiveAccount();
+      }
+
+      function selectTab(tab, persist = true) {
+        const next = validateTab(tab);
+        state.activeTab = next;
+        if (persist) safeLsSet(ACTIVE_TAB_KEY, next);
+        $('tabGeral').classList.toggle('hidden', next !== 'geral');
+        $('tabAutomacao').classList.toggle('hidden', next !== 'automacao');
+        $('tabEventos').classList.toggle('hidden', next !== 'eventos');
+        $('tabSync').classList.toggle('hidden', next !== 'sync');
+        document.querySelectorAll('.nav-btn').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.tab === next);
+        });
+        if (next === 'sync' && state.role === 'mobile') {
+          void refreshPeerStatus();
+        }
+      }
+
+      function buildStaticSwitches() {
+        const host = $('switchesList');
+        if (!host) return;
+        host.innerHTML = SWITCH_DEFS.map((s) => `
+          <label class="switch-row">
+            <span class="switch-lbl">
+              <b>${escapeHtml(s.label)}</b>
+              <small>${escapeHtml(s.sub)}</small>
+            </span>
+            <span class="switch">
+              <input type="checkbox" data-cfg-key="${escapeHtml(s.key)}" />
+              <span class="slider"></span>
+            </span>
+          </label>
+        `).join('');
+      }
+
+      function bindEvents() {
+        $('pinForm').addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const pin = $('pinInput').value.replace(/\D/g, '').slice(0, 6);
+          if (pin.length < 6) {
+            showAuthScreen('Informe os 6 dígitos do PIN.');
+            return;
+          }
+          const btn = $('btnConnectPin');
+          btn.disabled = true;
+          try {
+            const res = await api('/api/pair', {
+              method: 'POST',
+              skipAuth: true,
+              body: { pin },
+            });
+            if (!res.token) throw new Error('Token não retornado pelo servidor.');
+            state.token = res.token;
+            safeLsSet(TOKEN_KEY, res.token);
+            if (res.role) state.role = res.role;
+            if (res.deviceName) state.deviceName = res.deviceName;
+            await fetchSnapshotsOnce();
+            enterApp();
+          } catch (e) {
+            showAuthScreen(e.message || 'PIN inválido.');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+
+        $('btnManualRefresh').addEventListener('click', async () => {
+          try {
+            await fetchSnapshotsOnce();
+            renderAll();
+            showToast('Dados atualizados.', 'ok');
+          } catch (e) {
+            showToast(e.message || 'Falha ao atualizar.', 'error');
+          }
+        });
+
+        $('accSwitcher').addEventListener('click', (ev) => {
+          const btn = ev.target.closest('[data-acc]');
+          if (btn) selectAccount(btn.dataset.acc);
+        });
+
+        document.querySelectorAll('.nav-btn').forEach((btn) => {
+          btn.addEventListener('click', () => selectTab(btn.dataset.tab));
+        });
+
+        $('btnStartPause').addEventListener('click', () => {
+          const snap = getActiveSnapshot();
+          const st = snap?.status || 'disconnected';
+          const isRunning = st === 'connected' || st === 'bridge' || st === 'connecting' || st === 'standby';
+          void sendAction(isRunning ? 'pause' : 'start', {}, isRunning ? 'Conta pausada' : 'Conta iniciada');
+        });
+
+        $('btnGoCenter').addEventListener('click', () => {
+          void sendAction('go-center', {}, 'Indo para o Centro Médico');
+        });
+
+        $('btnClaimAll').addEventListener('click', () => {
+          void sendAction('claim-all', {}, 'Resgate em lote enviado');
+        });
+
+        $('btnCancelPendingHunt').addEventListener('click', () => {
+          void sendAction('cancel-pending-hunt', {}, 'Troca agendada cancelada');
+        });
+
+        $('huntFilterInput').addEventListener('input', () => {
+          renderHuntDropdown();
+        });
+
+        $('btnChangeHunt').addEventListener('click', () => {
+          const slug = $('huntSelect').value;
+          if (!slug) return;
+          void sendAction('set-hunt', { slug }, 'Troca de hunt enviada');
+        });
+
+        $('huntRankList').addEventListener('click', (ev) => {
+          const btn = ev.target.closest('[data-rank-slug]');
+          if (!btn) return;
+          const slug = btn.dataset.rankSlug;
+          if (slug) void sendAction('set-hunt', { slug }, 'Hunt selecionada pelo ranking');
+        });
+
+        $('outlandTierSelect').addEventListener('change', (ev) => {
+          const tier = Number(ev.target.value);
+          if (Number.isFinite(tier) && tier > 0) {
+            void sendAction('outland-tier', { tier }, `Outland Tier ${tier}`);
+          }
+        });
+
+        $('btnCraftShinyEgg').addEventListener('click', () => {
+          void sendAction('craft-shiny-egg', {}, 'Fabricando Ovo Shiny');
+        });
+
+        $('alertsStack').addEventListener('click', (ev) => {
+          const dismissBtn = ev.target.closest('[data-dismiss-alert]');
+          if (dismissBtn) {
+            state.dismissedAlerts.add(`${state.activeAccount}:${dismissBtn.dataset.dismissAlert}`);
+            saveDismissedAlerts();
+            renderAlerts(getActiveSnapshot());
+            return;
+          }
+          const actBtn = ev.target.closest('[data-alert-action]');
+          if (actBtn) {
+            const act = actBtn.dataset.alertAction;
+            if (act === 'quick-clean' || act === 'depot-cap') {
+              void sendAction('sacrifice-run', {}, 'Sacrifício do Depot enviado');
+            }
+          }
+        });
+
+        $('btnIncubatorRun').addEventListener('click', () => {
+          void sendAction('incubator-run', {}, 'Chocadeira acionada');
+        });
+
+        $('btnResetStats').addEventListener('click', () => {
+          void sendAction('reset-stats', {}, 'Estatísticas zeradas');
+        });
+
+        $('btnRefreshLives').addEventListener('click', () => {
+          void sendAction('refresh-lives', {}, 'Atualizando lives');
+        });
+
+        $('btnRunLivesCard').addEventListener('click', () => {
+          void sendAction('run-lives', {}, 'Ciclo de lives acionado');
+        });
+
+        // Automacao
+        $('presetChips').addEventListener('click', (ev) => {
+          const btn = ev.target.closest('[data-preset]');
+          if (!btn) return;
+          const preset = FARM_PRESETS[btn.dataset.preset];
+          if (preset) {
+            void sendAction('set-config', { config: preset.config }, `Perfil ${preset.label} aplicado`);
+          }
+        });
+
+        $('objectiveSeg').addEventListener('click', (ev) => {
+          const btn = ev.target.closest('[data-obj]');
+          if (!btn) return;
+          const obj = btn.dataset.obj;
+          void sendAction('set-config', { config: { farmObjective: obj } }, `Objetivo: ${obj}`);
+        });
+
+        $('cfgObjectiveFocus').addEventListener('change', (ev) => {
+          void sendAction('set-config', { config: { farmObjectiveFocus: ev.target.value } });
+        });
+
+        $('cfgGuideMode').addEventListener('change', (ev) => {
+          const mode = ev.target.value;
+          const cfg = mode === 'off' ? { huntGuideMode: 'off', farmObjective: 'off' } : { huntGuideMode: mode };
+          void sendAction('set-config', { config: cfg });
+        });
+
+        $('switchesList').addEventListener('change', (ev) => {
+          const inp = ev.target;
+          if (!inp?.dataset?.cfgKey) return;
+          void sendAction('set-config', { config: { [inp.dataset.cfgKey]: Boolean(inp.checked) } });
+        });
+
+        $('cfgAutoBossPrize').addEventListener('change', (ev) => {
+          void sendAction('set-config', { config: { autoBossPrize: ev.target.value } });
+        });
+
+        document.querySelectorAll('[data-quick-action]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            void sendAction(btn.dataset.quickAction, {}, `Comando ${btn.textContent.trim()} enviado`);
+          });
+        });
+
+        // Eventos
+        $('agendaHost').addEventListener('click', (ev) => {
+          const btn = ev.target.closest('[data-ev-action]');
+          if (!btn) return;
+          void sendAction(btn.dataset.evAction, {}, `${btn.textContent.trim()} enviado`);
+        });
+
+        $('safariHost').addEventListener('click', (ev) => {
+          const sfBtn = ev.target.closest('[data-safari-batch]');
+          if (sfBtn) {
+            const tickets = Math.max(6, Math.floor(safeNum(sfBtn.dataset.safariBatch, 6)));
+            void sendAction('safari-enter', { tickets }, `Entrando no Safari (${tickets}x)`);
+            return;
+          }
+          if (ev.target.closest('[data-mistico-enter]')) {
+            void sendAction('mistico-enter', {}, 'Entrando no Místico');
+          }
+        });
+
+        $('bossHost').addEventListener('click', (ev) => {
+          const enterBtn = ev.target.closest('[data-boss-enter]');
+          if (enterBtn) {
+            void sendAction('boss-enter', { key: enterBtn.dataset.bossEnter }, 'Entrando no Boss');
+            return;
+          }
+          if (ev.target.closest('[data-boss-leave]')) {
+            void sendAction('boss-leave', {}, 'Saindo do Boss');
+          }
+        });
+
+        $('bossHost').addEventListener('change', (ev) => {
+          const chk = ev.target;
+          if (chk?.dataset?.bossAuto !== undefined) {
+            void sendAction('boss-auto', { key: chk.dataset.bossAuto, ativo: Boolean(chk.checked) });
+          }
+        });
+
+        $('btnGymInfo').addEventListener('click', () => {
+          void sendAction('gym-info', {}, 'Atualizando ginásios');
+        });
+
+        $('gymHost').addEventListener('click', (ev) => {
+          const btn = ev.target.closest('[data-gym-type]');
+          if (btn) {
+            const tipo = btn.dataset.gymType;
+            if (tipo) void sendAction('gym-challenge', { tipo }, `Desafiando Ginásio ${tipo}`);
+            return;
+          }
+          if (ev.target.closest('#btnGymCustomChallenge')) {
+            const sel = $('gymTypeSelect');
+            if (sel?.value) void sendAction('gym-challenge', { tipo: sel.value }, `Desafiando Ginásio ${sel.value}`);
+          }
+        });
+
+        $('btnApplyPvpTeam').addEventListener('click', () => {
+          void sendAction('apply-pvp-team', {}, 'Time PvP aplicado');
+        });
+
+        // Sync / PC
+        $('peerQrInput').addEventListener('input', (ev) => {
+          const raw = ev.target.value.trim();
+          if (!raw) return;
+          try {
+            const u = new URL(raw);
+            $('peerUrlInput').value = `${u.protocol}//${u.host}`;
+            const code = u.searchParams.get('pair');
+            if (code) $('peerPinInput').value = code;
+          } catch {
+            // user still typing or non-URL
+          }
+        });
+
+        $('btnPeerConnect').addEventListener('click', async () => {
+          const qrRaw = $('peerQrInput').value.trim();
+          let url = $('peerUrlInput').value.trim();
+          const pinRaw = $('peerPinInput').value.trim();
+          let pairCode = '';
+
+          if (qrRaw) {
+            try {
+              const u = new URL(qrRaw);
+              if (!url) url = `${u.protocol}//${u.host}`;
+              pairCode = u.searchParams.get('pair') || '';
+            } catch {
+              // ignore
+            }
+          }
+
+          if (!url) {
+            showToast('Informe a URL do QR ou o IP do PC.', 'warn');
+            return;
+          }
+
+          const body = { url };
+          if (pairCode) body.pairCode = pairCode;
+          else if (pinRaw) body.pin = pinRaw;
+
+          try {
+            const res = await api('/api/peer/connect', { method: 'POST', body });
+            state.peer = res.peer || res;
+            showToast(`Pareado com ${res.deviceName || 'PC'}!`, 'ok');
+            await refreshPeerStatus();
+          } catch (e) {
+            showToast(e.message || 'Falha ao parear com o PC.', 'error');
+          }
+        });
+
+        $('btnPullHandoff').addEventListener('click', () => runPeerTransfer('pull-from-pc', true));
+        $('btnPushHandoff').addEventListener('click', () => runPeerTransfer('push-to-pc', true));
+        $('btnPullCopy').addEventListener('click', () => runPeerTransfer('pull-from-pc', false));
+        $('btnPushCopy').addEventListener('click', () => runPeerTransfer('push-to-pc', false));
+
+        $('btnPcQuickExport').addEventListener('click', () => runExportBundle(true));
+        $('btnExportBundle').addEventListener('click', () => runExportBundle(false));
+
+        $('bundleFileInput').addEventListener('change', async (ev) => {
+          const file = ev.target.files?.[0];
+          if (!file) return;
+          try {
+            $('bundleInput').value = await file.text();
+            showToast(`Arquivo ${file.name} carregado.`, 'ok');
+          } catch {
+            showToast('Não foi possível ler o arquivo.', 'error');
+          }
+        });
+
+        $('btnImportBundle').addEventListener('click', async () => {
+          const raw = $('bundleInput').value.trim();
+          if (!raw) {
+            showToast('Cole o pacote JSON ou escolha um arquivo.', 'warn');
+            return;
+          }
+          let bundle;
+          try {
+            bundle = JSON.parse(raw);
+          } catch {
+            showToast('JSON inválido.', 'error');
+            return;
+          }
+          try {
+            const autoStart = Boolean($('chkAutoStartImport').checked);
+            await api('/api/sync/handoff-in', {
+              method: 'POST',
+              body: { bundle, autoStart, overwriteConfig: true },
+            });
+            showToast('Pacote nexo-sync-v1 importado com sucesso!', 'ok');
+            await fetchSnapshotsOnce();
+            renderAll();
+          } catch (e) {
+            showToast(e.message || 'Falha ao importar pacote.', 'error');
+          }
+        });
+
+        $('btnImportRawSession').addEventListener('click', async () => {
+          const raw = $('rawSessionInput').value.trim();
+          if (!raw) {
+            showToast('Cole a sessão PokeIdle primeiro.', 'warn');
+            return;
+          }
+          const res = await sendAction('import-session', { raw }, 'Sessão PokeIdle importada!');
+          if (res) $('rawSessionInput').value = '';
+        });
+
+        $('btnImportLiveTokens').addEventListener('click', async () => {
+          const twitchToken = $('twTokenInput').value.trim();
+          const kickToken = $('kkTokenInput').value.trim();
+          if (!twitchToken && !kickToken) {
+            showToast('Informe pelo menos um token.', 'warn');
+            return;
+          }
+          const res = await sendAction('import-live-tokens', { twitchToken, kickToken }, 'Tokens de lives salvos!');
+          if (res) {
+            $('twTokenInput').value = '';
+            $('kkTokenInput').value = '';
+          }
+        });
+      }
+
+      async function runPeerTransfer(endpoint, handoff) {
+        try {
+          const label = endpoint === 'pull-from-pc'
+            ? (handoff ? 'Assumindo farm no celular...' : 'Copiando sessões do PC...')
+            : (handoff ? 'Devolvendo farm para o PC...' : 'Enviando sessões para o PC...');
+          showToast(label, 'ok');
+          await api(`/api/peer/${endpoint}`, {
+            method: 'POST',
+            body: { handoff, accounts: [1, 2, 3, 4] },
+          });
+          showToast(handoff ? 'Handoff concluído!' : 'Sessões e configs copiadas!', 'ok');
+          await fetchSnapshotsOnce();
+          await refreshPeerStatus();
+          renderAll();
+        } catch (e) {
+          showToast(e.message || 'Falha na sincronização com o PC.', 'error');
+        }
+      }
+
+      async function runExportBundle(copyOnly) {
+        try {
+          const pauseSource = copyOnly ? false : Boolean($('chkPauseSourceExport').checked);
+          const res = await api('/api/sync/handoff-out', {
+            method: 'POST',
+            body: { pauseSource, accounts: [1, 2, 3, 4] },
+          });
+          const bundleText = JSON.stringify(res.bundle || res, null, 2);
+          $('bundleInput').value = bundleText;
+          let copied = false;
+          if (navigator.clipboard?.writeText) {
+            try {
+              await navigator.clipboard.writeText(bundleText);
+              copied = true;
+            } catch {
+              copied = false;
+            }
+          }
+          if (!copyOnly) {
+            const blob = new Blob([bundleText], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+            a.href = url;
+            a.download = `nexo-sync-v1-${stamp}.json`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+          }
+          showToast(copied ? 'Pacote copiado para a área de transferência!' : 'Pacote exportado!', 'ok');
+          if (pauseSource) {
+            await fetchSnapshotsOnce();
+            renderAll();
+          }
+        } catch (e) {
+          showToast(e.message || 'Falha ao exportar pacote.', 'error');
+        }
+      }
+
+      function renderAll() {
+        renderHeader();
+        renderAccountSwitcher();
+        const snap = getActiveSnapshot();
+        renderQuickBar(snap);
+        renderGeralTab(snap);
+        renderAutomacaoTab(snap);
+        renderEventosTab(snap);
+        renderSyncTab();
+      }
+
+      function renderSyncIndicator() {
+        const dot = $('syncDot');
+        const lbl = $('syncLabel');
+        if (!dot || !lbl) return;
+        if (state.syncError) {
+          dot.className = 'pulse-dot off';
+          lbl.textContent = 'Sem sinal';
+          return;
+        }
+        const ageSec = state.lastSyncAt > 0 ? Math.floor((Date.now() - state.lastSyncAt) / 1000) : 99;
+        dot.className = ageSec > 8 ? 'pulse-dot stale' : 'pulse-dot';
+        lbl.textContent = ageSec <= 3 ? 'Ao vivo' : `${ageSec}s`;
+      }
+
+      function renderHeader() {
+        const badge = $('roleBadge');
+        const isMobile = state.role === 'mobile';
+        badge.className = `role-badge${isMobile ? ' mobile' : ''}`;
+        badge.textContent = isMobile ? 'Android Standalone' : 'Controle Remoto PC';
+        if (state.deviceName) badge.title = state.deviceName;
+        renderSyncIndicator();
+      }
+
+      function renderAccountSwitcher() {
+        const host = $('accSwitcher');
+        if (!host) return;
+        const html = ['1', '2', '3', '4'].map((accId) => {
+          const snap = state.accounts?.[accId] || null;
+          const sum = Array.isArray(state.accountsSummary)
+            ? state.accountsSummary.find((x) => String(x.account) === accId)
+            : null;
+          const status = snap?.status || sum?.status || 'disconnected';
+          const nick = snap?.trainer?.nick && snap.trainer.nick !== '-'
+            ? snap.trainer.nick
+            : (sum?.nick || `Conta ${accId}`);
+          const lv = safeNum(snap?.trainer?.level ?? sum?.level, 0);
+          const hunt = snap?.trainer?.huntName && snap.trainer.huntName !== '-'
+            ? snap.trainer.huntName
+            : (sum?.huntName || statusLabel(status));
+          const active = state.activeAccount === accId ? ' active' : '';
+          return `
+            <button type="button" class="acc-tab${active}" data-acc="${accId}" role="tab" aria-selected="${state.activeAccount === accId}">
+              <div class="acc-top">
+                <span class="st-dot ${escapeHtml(status)}"></span>
+                <span class="acc-nick">${escapeHtml(nick)}</span>
+              </div>
+              <div class="acc-sub">C${accId} Nv ${fmtNum(lv)} · ${escapeHtml(hunt)}</div>
+            </button>
+          `;
+        }).join('');
+        host.innerHTML = html;
+      }
+
+      function statusLabel(st) {
+        const map = {
+          connected: 'Farmando',
+          bridge: 'Acoplado',
+          connecting: 'Conectando',
+          standby: 'Standby',
+          paused: 'Pausado',
+          error: 'Erro',
+          disconnected: 'Offline',
+        };
+        return map[st] || 'Offline';
+      }
+
+      function renderQuickBar(snap) {
+        const st = snap?.status || 'disconnected';
+        const isRunning = st === 'connected' || st === 'bridge' || st === 'connecting' || st === 'standby';
+        const btnSP = $('btnStartPause');
+        btnSP.textContent = isRunning ? 'Pausar' : 'Iniciar';
+        btnSP.className = `btn ${isRunning ? 'warn' : 'success'}`;
+
+        const t = snap?.trainer || {};
+        const btnCenter = $('btnGoCenter');
+        const combatLeft = safeNum(t.centroLivreAt, 0) > Date.now() ? t.centroLivreAt - Date.now() : 0;
+        const isOnline = st === 'connected' || st === 'bridge';
+        if (!isOnline) {
+          btnCenter.disabled = true;
+          btnCenter.textContent = 'Centro';
+        } else if (t.noCentro) {
+          btnCenter.disabled = false;
+          btnCenter.textContent = 'Curar Centro';
+        } else if (combatLeft > 0) {
+          btnCenter.disabled = true;
+          btnCenter.textContent = `Centro (${(combatLeft / 1000).toFixed(1)}s)`;
+        } else {
+          btnCenter.disabled = !t.huntSlug;
+          btnCenter.textContent = 'Centro';
+        }
+
+        const cp = snap?.gameIntel?.claimPending;
+        const count = safeNum(cp?.count, 0);
+        const btnClaim = $('btnClaimAll');
+        btnClaim.classList.toggle('hidden', count <= 0);
+        if (count > 0) {
+          btnClaim.textContent = `Resgatar tudo (${count})`;
+        }
+      }
+
+      function resolveSpriteDex(pk) {
+        const direct = Math.floor(safeNum(pk?.spriteDex, 0));
+        if (direct > 0) return direct;
+        let id = Math.floor(safeNum(pk?.speciesId, 0));
+        if (id <= 0) return 0;
+        if (id >= 10501 && id <= 10548) id -= 8500;
+        if (id === 8017 || id === 9017 || id === 12017) return 1017;
+        if (id === 10001) return 9;
+        if (id <= 1025) return id;
+        const mod = id % 1000;
+        return mod >= 1 && mod <= 999 ? mod : 0;
+      }
+
+      function renderAlerts(snap) {
+        const host = $('alertsStack');
+        if (!host) return;
+        const raw = Array.isArray(snap?.gameIntel?.probAlerts) ? snap.gameIntel.probAlerts : [];
+        const visible = raw.filter((a) => !state.dismissedAlerts.has(`${state.activeAccount}:${a.id}`));
+        host.innerHTML = visible.map((a) => {
+          const lvl = (a.level === 'warn' || a.level === 'danger') ? a.level : (a.level === 'good' ? 'good' : '');
+          const actHtml = (a.id === 'depot-cap' || a.action)
+            ? `<button type="button" class="btn sm" data-alert-action="${escapeHtml(a.action || a.id)}">${escapeHtml(a.actionLabel || 'Sacrificar')}</button>`
+            : '';
+          return `
+            <div class="alert-pill ${escapeHtml(lvl)}">
+              <div style="flex:1;min-width:0;">
+                <b>${escapeHtml(a.title)}</b>
+                ${a.detail ? `<div class="muted" style="color:inherit;opacity:0.85;">${escapeHtml(a.detail)}</div>` : ''}
+              </div>
+              ${actHtml}
+              <button type="button" class="alert-x" data-dismiss-alert="${escapeHtml(a.id)}" aria-label="Fechar alerta">x</button>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function renderHuntDropdown() {
+        const sel = $('huntSelect');
+        if (!sel) return;
+        const snap = getActiveSnapshot();
+        const hunts = state.huntsByAcc[state.activeAccount] || snap?.hunts || [];
+        const query = ($('huntFilterInput').value || '').trim().toLowerCase();
+        const filtered = query
+          ? hunts.filter((h) => `${h.nome || ''} ${h.area || ''} ${h.slug || ''}`.toLowerCase().includes(query))
+          : hunts;
+        const currentSlug = snap?.trainer?.huntSlug || '';
+
+        if (document.activeElement === sel) return;
+        if (filtered.length === 0) {
+          sel.replaceChildren(new Option(hunts.length ? 'Nenhuma hunt corresponde ao filtro' : 'Carregando hunts...', ''));
+          return;
+        }
+        sel.replaceChildren(...filtered.map((h) => {
+          const areaTxt = h.area ? ` [${h.area}]` : '';
+          const lvTxt = h.nivel != null ? ` Nv ${fmtNum(h.nivel)}` : '';
+          return new Option(`${h.nome || h.slug}${lvTxt}${areaTxt}`, h.slug);
+        }));
+        if (currentSlug && filtered.some((h) => h.slug === currentSlug)) {
+          sel.value = currentSlug;
+        }
+      }
+
+      function renderGeralTab(snap) {
+        renderAlerts(snap);
+
+        const t = snap?.trainer || {};
+        const pk = snap?.activePokemon || null;
+        const gi = snap?.gameIntel || {};
+        const st = snap?.stats || {};
+
+        $('trainerGoldBadge').textContent = `${fmtCompact(t.gold)} gold`;
+        $('pokeName').textContent = pk ? `${pk.shiny ? '★ ' : ''}${pk.name} Nv ${fmtNum(pk.level)}` : 'Sem Pokémon ativo';
+        const hpPct = pk ? Math.max(0, Math.min(100, safeNum(pk.hpPercent, 0))) : 0;
+        $('pokeHpTxt').textContent = pk ? `${fmtNum(pk.hp)} / ${fmtNum(pk.maxHp)} (${hpPct}%)` : '0/0 HP';
+        const hpFill = $('pokeHpFill');
+        hpFill.style.width = `${hpPct}%`;
+        hpFill.style.background = hpPct > 55 ? 'var(--green)' : hpPct > 25 ? 'var(--amber)' : 'var(--red)';
+
+        $('huntStatusLine').textContent = `Hunt: ${t.huntName || '-'}${t.noCentro ? ' (Centro)' : ''} · Eco: ${t.economyActive ? 'ON' : 'OFF'}`;
+
+        const spDex = resolveSpriteDex(pk);
+        const spKey = pk && spDex > 0 ? `${spDex}:${pk.shiny ? 1 : 0}` : '';
+        const spriteBox = $('pokeSprite');
+        if (spKey !== state.lastSpriteKey) {
+          state.lastSpriteKey = spKey;
+          if (!spKey) {
+            spriteBox.textContent = '?';
+          } else {
+            const base = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon';
+            const urls = pk.shiny
+              ? [`${base}/shiny/${spDex}.png`, `${base}/${spDex}.png`]
+              : [`${base}/${spDex}.png`];
+            const img = document.createElement('img');
+            let idx = 0;
+            img.src = urls[0];
+            img.alt = pk.name || '';
+            img.onerror = () => {
+              idx += 1;
+              if (idx < urls.length) img.src = urls[idx];
+              else spriteBox.textContent = '?';
+            };
+            spriteBox.replaceChildren(img);
+          }
+        }
+
+        const pendingBar = $('pendingHuntBanner');
+        if (t.pendingHuntSlug) {
+          pendingBar.classList.remove('hidden');
+          $('pendingHuntText').textContent = `Troca agendada: ${t.pendingHuntName || t.pendingHuntSlug}`;
+        } else {
+          pendingBar.classList.add('hidden');
+        }
+
+        const guideLine = $('huntGuideLine');
+        const guideNote = snap?.huntGuide?.note || '';
+        guideLine.classList.toggle('hidden', !guideNote);
+        if (guideNote) guideLine.textContent = guideNote;
+
+        const ranked = Array.isArray(snap?.huntGuide?.ranked)
+          ? snap.huntGuide.ranked
+          : (Array.isArray(gi?.huntRanking) ? gi.huntRanking : []);
+        const rankDetails = $('huntRankDetails');
+        rankDetails.classList.toggle('hidden', ranked.length === 0);
+        if (ranked.length > 0) {
+          $('huntRankSummary').textContent = `Ranking /hunt nativo (${ranked.length} mapas)`;
+          $('huntRankList').innerHTML = ranked.slice(0, 10).map((r, i) => {
+            const isCur = Boolean(t.huntSlug && r.slug === t.huntSlug);
+            const xpH = fmtCompact(r.xpH ?? r.xpPokemonH ?? 0);
+            const goldH = fmtCompact(r.goldH ?? r.ouroH ?? 0);
+            const shH = fmtDec(r.shinyH ?? 0, 2);
+            const lv = r.level ?? r.nivel;
+            return `
+              <div class="rank-row${isCur ? ' current' : ''}">
+                <div style="min-width:0;">
+                  <div style="font-size:12px;font-weight:700;">#${i + 1} ${escapeHtml(r.name || r.nome || r.slug)}${lv != null ? ` (Nv ${fmtNum(lv)})` : ''}</div>
+                  <div class="muted">XP ${xpH}/h · Ouro ${goldH}/h · Shiny ${shH}/h</div>
+                </div>
+                <button type="button" class="btn sm ${isCur ? '' : 'primary'}" data-rank-slug="${escapeHtml(r.slug)}" ${isCur ? 'disabled' : ''}>${isCur ? 'Atual' : 'Ir'}</button>
+              </div>
+            `;
+          }).join('');
+        }
+
+        renderHuntDropdown();
+
+        const out = gi.outlandTier;
+        const outRow = $('outlandTierRow');
+        const outTiers = Array.isArray(out?.tiers) ? out.tiers.filter((x) => x.unlocked !== false) : [];
+        const showOutland = Boolean(out && outTiers.length > 0 && (out.current != null || /outland/i.test(t.huntArea || t.huntName || '')));
+        outRow.classList.toggle('hidden', !showOutland);
+        if (showOutland) {
+          const outSel = $('outlandTierSelect');
+          if (document.activeElement !== outSel) {
+            outSel.replaceChildren(...outTiers.map((tierObj) => {
+              const val = tierObj.tier ?? tierObj.id ?? tierObj;
+              const lbl = tierObj.label || `Outland Tier ${val}`;
+              return new Option(lbl, String(val));
+            }));
+            if (out.current != null) outSel.value = String(out.current);
+          }
+          const sug = out.suggested;
+          $('outlandTierHint').textContent = sug
+            ? `Ideal: ${sug.label || `Tier ${sug.tier}`}`
+            : (out.label || `Mult ${out.mult || 1}x`);
+        }
+
+        // Intel cards
+        const dz = gi.diaSazonal;
+        const seasEl = $('seasonalBadge');
+        if (dz?.tipo) {
+          seasEl.classList.remove('hidden');
+          seasEl.className = `badge ${dz.activeHasBuff ? 'good' : 'info'}`;
+          const left = fmtCountdown(dz.endsAt);
+          seasEl.textContent = `Sazonal: ${dz.tipo}${left ? ` (${left})` : ''}`;
+        } else {
+          seasEl.classList.add('hidden');
+        }
+
+        const pity = gi.pityShiny;
+        if (pity) {
+          if (pity.garantido) {
+            $('pityMain').textContent = `Garantido (${fmtNum(pity.bolas)}/${fmtNum(pity.maxBolas)})`;
+          } else if (pity.ativo || safeNum(pity.bolas, 0) > 0) {
+            $('pityMain').textContent = `${fmtNum(pity.bolas)} / ${fmtNum(pity.maxBolas)} (${fmtNum(pity.pct)}%)`;
+          } else {
+            $('pityMain').textContent = safeNum(pity.pendentes, 0) > 0 ? `${pity.pendentes}h pendente` : 'Inativo';
+          }
+          const left = fmtCountdown(pity.expiraEm);
+          $('pitySub').textContent = pity.notice?.message || (left ? `Fecha hora em ${left}` : 'Lure sem shiny');
+        } else {
+          $('pityMain').textContent = 'Sem dados';
+          $('pitySub').textContent = '-';
+        }
+
+        const egg = gi.eggStep;
+        const btnCraftEgg = $('btnCraftShinyEgg');
+        if (egg) {
+          const rawChance = safeNum(egg.chance, 0);
+          const pctChance = rawChance > 0 && rawChance <= 1 ? rawChance * 100 : rawChance;
+          $('eggMain').textContent = `Degrau ${safeNum(egg.step, 0)}/${safeNum(egg.maxSteps, 32)} (${fmtDec(pctChance, 2)}%)`;
+          const frags = safeNum(egg.fragments, 0);
+          $('eggSub').textContent = `Fragmentos: ${fmtNum(frags)}/10`;
+          btnCraftEgg.classList.toggle('hidden', frags < 10);
+        } else {
+          $('eggMain').textContent = 'Sem dados';
+          $('eggSub').textContent = '-';
+          btnCraftEgg.classList.add('hidden');
+        }
+
+        const cap = gi.cap;
+        if (cap && (cap.depot != null || cap.colecao != null)) {
+          const dCount = safeNum(cap.depot?.count ?? cap.depot, 0);
+          const dMax = safeNum(cap.depot?.max ?? cap.max, 3000);
+          const cCount = safeNum(cap.colecao?.count ?? cap.colecao, 0);
+          const cMax = safeNum(cap.colecao?.max ?? cap.max, 3000);
+          $('capMain').textContent = `Depot ${fmtNum(dCount)}/${fmtNum(dMax)}`;
+          $('capMain').style.color = dCount >= 2850 ? 'var(--red)' : dCount >= 2700 ? 'var(--amber)' : '';
+          $('capSub').textContent = `Coleção ${fmtNum(cCount)}/${fmtNum(cMax)}`;
+        } else {
+          $('capMain').textContent = '0 / 3.000';
+          $('capSub').textContent = '-';
+        }
+
+        const col = snap?.collection || {};
+        const tc = col.topCatch || {};
+        const dex = col.pokedex || {};
+        $('colMain').textContent = `TC ${fmtNum(tc.count || 0)}${tc.ranking?.pos != null ? ` (#${fmtNum(tc.ranking.pos)})` : ''}`;
+        $('colSub').textContent = safeNum(dex.unlockedTotal, 0) > 0
+          ? `Dex ${fmtNum(dex.unlockedCaptured)}/${fmtNum(dex.unlockedTotal)} (${safeNum(dex.pct, 0)}%)`
+          : `Dex ${fmtNum(dex.capturedTotal || 0)} reg.`;
+
+        // Chocadeira
+        const inc = gi.incubator || gi.chocadeira || null;
+        const items = snap?.inventory?.items || {};
+        const bagEggs = inc?.eggsInBag || {
+          shiny: safeNum(items[70094], 0),
+          p4: safeNum(items[70093], 0),
+          p3: safeNum(items[70092], 0),
+          p2: safeNum(items[70091], 0),
+        };
+        const totalSlots = Math.max(1, safeNum(inc?.totalSlots, 1));
+        const usedSlots = safeNum(inc?.usedSlots, 0);
+        const freeSlots = Math.max(0, safeNum(inc?.freeSlots, totalSlots - usedSlots));
+        $('incStatusLine').textContent = `Slots: ${usedSlots}/${totalSlots} (${freeSlots} livre${freeSlots === 1 ? '' : 's'})`;
+        const slots = Array.isArray(inc?.slots) && inc.slots.length > 0
+          ? inc.slots
+          : Array.from({ length: totalSlots }, (_, i) => ({ slot: i, occupied: false, ready: false }));
+        $('incSlotsGrid').innerHTML = slots.map((sl) => {
+          if (!sl.occupied) {
+            return `<div class="inc-slot"><span>Slot ${safeNum(sl.slot, 0) + 1}</span><span class="muted">Livre</span></div>`;
+          }
+          const lbl = /70094|shiny/i.test(String(sl.ovo)) ? 'Ovo Shiny'
+            : /70093|p4/i.test(String(sl.ovo)) ? 'Ovo P4'
+            : /70092|p3/i.test(String(sl.ovo)) ? 'Ovo P3'
+            : /70091|p2/i.test(String(sl.ovo)) ? 'Ovo P2' : 'Chocando';
+          const rem = sl.ready ? 'Pronto!' : (sl.finishesAt ? fmtCountdown(sl.finishesAt) : fmtRemainingMs(sl.remainingMs));
+          return `<div class="inc-slot${sl.ready ? ' ready' : ''}"><b>${escapeHtml(lbl)}</b><span>${escapeHtml(rem)}</span></div>`;
+        }).join('');
+        $('incBagLine').textContent = `Ovos na mochila: Shiny ${fmtNum(bagEggs.shiny)} | P4 ${fmtNum(bagEggs.p4)} | P3 ${fmtNum(bagEggs.p3)} | P2 ${fmtNum(bagEggs.p2)}`;
+        const totalBag = safeNum(bagEggs.shiny) + safeNum(bagEggs.p4) + safeNum(bagEggs.p3) + safeNum(bagEggs.p2);
+        $('btnIncubatorRun').disabled = totalBag === 0 && safeNum(inc?.readyCount, 0) === 0;
+
+        // KPIs 2x3
+        $('kXpRate').textContent = `${fmtCompact(st.xpPerHour)}/h`;
+        $('kXpTotal').textContent = `Total: ${fmtCompact(st.xpGained)}`;
+        const netPerH = safeNum(st.netGoldPerHour ?? st.goldPerHour, 0);
+        const netTotal = safeNum(st.netGold ?? st.goldGained, 0);
+        $('kGoldRate').textContent = `${netPerH >= 0 ? '+' : ''}${fmtCompact(netPerH)}/h`;
+        $('kGoldTotal').textContent = `Liq: ${fmtCompact(netTotal)}`;
+        $('kKills').textContent = fmtNum(st.kills);
+        $('kKillsRate').textContent = `${fmtDec(st.killsPerMin, 1)}/min`;
+        $('kCaps').textContent = fmtNum(st.captures);
+        $('kBalls').textContent = `${fmtNum(st.ballsThrown)} bolas`;
+        $('kShinies').textContent = `${fmtNum(st.shiniesCaptured)} / ${fmtNum(st.shiniesSeen)}`;
+        $('kAvgKill').textContent = safeNum(st.avgKillSec, 0) > 0 ? `${fmtDec(st.avgKillSec, 1)}s` : '-';
+        $('kCatchPct').textContent = `${fmtDec(st.catchPerBallPct, 1)}% acerto`;
+
+        const sr = gi.sessionRolls;
+        const rollsEl = $('sessionRollsRow');
+        if (sr && safeNum(sr.total, 0) > 0) {
+          rollsEl.classList.remove('hidden');
+          rollsEl.innerHTML = `
+            <span class="badge">P4: ${fmtNum(sr.p4)}</span>
+            <span class="badge">P5: ${fmtNum(sr.p5)}</span>
+            <span class="badge info">Q>=1.50: ${fmtNum(sr.q150)}</span>
+            <span class="badge violet">Q>=1.70: ${fmtNum(sr.q170)}</span>
+            <span class="badge good">Q>=1.80: ${fmtNum(sr.q180)}</span>
+          `;
+        } else {
+          rollsEl.classList.add('hidden');
+        }
+
+        // Lives
+        const lv = snap?.lives || {};
+        const ab = lv.activeBonuses || {};
+        const targetMins = Math.max(60, safeNum(lv.targetHours, 24) * 60);
+        $('livesMetaLine').textContent = lv.enabled
+          ? `Assistido: ${fmtNum(lv.minutesWatched)}m · Baús: ${fmtNum(lv.chestsClaimed)} · Resgates: ${fmtNum(lv.rewardsRedeemed)}`
+          : 'Automação de lives desligada nesta conta';
+        const liveBars = [
+          ['TW XP', ab.twitch?.xp, false],
+          ['TW Cap', ab.twitch?.captura, false],
+          ['TW Shiny', ab.twitch?.shiny, false],
+          ['KK XP', ab.kick?.xp, true],
+          ['KK Cap', ab.kick?.captura, true],
+          ['KK Shiny', ab.kick?.shiny, true],
+        ];
+        $('livesBars').innerHTML = liveBars.map(([label, mins, isKick]) => {
+          const m = Math.max(0, safeNum(mins, 0));
+          const pct = Math.min(100, Math.round((m / targetMins) * 100));
+          return `
+            <div class="live-bar-row">
+              <span class="muted">${escapeHtml(label)}</span>
+              <div class="bar-track"><div class="bar-fill${isKick ? ' kick' : ''}" style="width:${pct}%"></div></div>
+              <span style="text-align:right;font-size:11px;font-weight:700;">${escapeHtml(fmtBonusMins(m))}</span>
+            </div>
+          `;
+        }).join('');
+
+        // Logs (last 15)
+        const logs = Array.isArray(snap?.logs) ? snap.logs.slice(-15).reverse() : [];
+        $('logCountBadge').textContent = String(logs.length);
+        $('logList').innerHTML = logs.length
+          ? logs.map((l) => {
+            const ts = safeNum(l.lastTs || l.ts, 0);
+            const time = ts > 0 ? new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+            const rep = safeNum(l.repeat, 1) > 1 ? ` (x${fmtNum(l.repeat)})` : '';
+            return `<div class="log-item ${escapeHtml(l.kind || 'info')}">[${escapeHtml(time)}] ${escapeHtml(l.text)}${escapeHtml(rep)}</div>`;
+          }).join('')
+          : '<div class="muted">Nenhum evento registrado ainda.</div>';
+      }
+
+      function renderAutomacaoTab(snap) {
+        const cfg = snap?.config || {};
+        const curObj = cfg.farmObjective || 'off';
+        document.querySelectorAll('#objectiveSeg [data-obj]').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.obj === curObj);
+        });
+
+        const focusSel = $('cfgObjectiveFocus');
+        if (document.activeElement !== focusSel) {
+          focusSel.value = cfg.farmObjectiveFocus || 'xp';
+        }
+        const guideSel = $('cfgGuideMode');
+        if (document.activeElement !== guideSel) {
+          guideSel.value = cfg.huntGuideMode || 'off';
+        }
+        const bossPrizeSel = $('cfgAutoBossPrize');
+        if (document.activeElement !== bossPrizeSel) {
+          bossPrizeSel.value = cfg.autoBossPrize || 'mega';
+        }
+
+        document.querySelectorAll('#switchesList input[data-cfg-key]').forEach((inp) => {
+          const def = SWITCH_DEFS.find((d) => d.key === inp.dataset.cfgKey);
+          const val = cfg[inp.dataset.cfgKey];
+          inp.checked = def?.defaultTrue ? val !== false : Boolean(val);
+        });
+      }
+
+      function renderEventosTab(snap) {
+        const gi = snap?.gameIntel || {};
+        const events = gi.upcomingEvents || {};
+        const raidDetail = gi.raidDetail || {};
+
+        // Agenda
+        const r = events.raid || {};
+        const sw = events.showdown || {};
+        const cp = events.camp || {};
+        const rEnrolled = Boolean(r.enrolled ?? r.inscrito);
+        const swEnrolled = Boolean(sw.enrolled ?? sw.inscrito);
+        const cpEnrolled = Boolean(cp.enrolled ?? cp.inscrito);
+        const raidMembers = Array.isArray(raidDetail.suggestedTeam?.members) ? raidDetail.suggestedTeam.members : [];
+
+        $('agendaHost').innerHTML = `
+          <div class="event-row">
+            <div class="event-info">
+              <b>Raid (${escapeHtml(r.dayLabel || 'Segunda 16h')})</b>
+              <span class="muted">${rEnrolled ? 'Inscrito' : 'Não inscrito'}${r.closesAt || r.startsAt ? ` · ${fmtCountdown(r.closesAt || r.startsAt)}` : ''}</span>
+            </div>
+            <button type="button" class="btn sm ${rEnrolled ? '' : 'primary'}" data-ev-action="raid-enroll" ${rEnrolled ? 'disabled' : ''}>${rEnrolled ? 'Inscrito' : 'Inscrever'}</button>
+          </div>
+          <div class="event-row">
+            <div class="event-info">
+              <b>Equipe Raid</b>
+              <span class="muted">${raidMembers.length ? raidMembers.map((m) => `${escapeHtml(m.name)} Nv ${fmtNum(m.level)}`).join(', ') : 'Conecte para calcular equipe'}</span>
+            </div>
+            <button type="button" class="btn sm success" data-ev-action="raid-team-auto">Enviar equipe Raid</button>
+          </div>
+          <div class="event-row">
+            <div class="event-info">
+              <b>Showdown (${escapeHtml(sw.dayLabel || 'Quarta 20h')})</b>
+              <span class="muted">${swEnrolled ? 'Inscrito' : (sw.unlocked === false ? 'Bloqueado' : 'Disponível')}${sw.closesAt || sw.startsAt ? ` · ${fmtCountdown(sw.closesAt || sw.startsAt)}` : ''}</span>
+            </div>
+            <button type="button" class="btn sm ${swEnrolled ? '' : 'primary'}" data-ev-action="showdown-enroll" ${swEnrolled || sw.unlocked === false ? 'disabled' : ''}>${swEnrolled ? 'Inscrito' : 'Inscrever'}</button>
+          </div>
+          <div class="event-row">
+            <div class="event-info">
+              <b>Campeonatos</b>
+              <span class="muted">${escapeHtml(cp.nextLabel || 'Sem data informada')}</span>
+            </div>
+            <button type="button" class="btn sm ${cpEnrolled ? '' : 'primary'}" data-ev-action="camp-enroll" ${cpEnrolled ? 'disabled' : ''}>${cpEnrolled ? 'Inscrito' : 'Inscrever'}</button>
+          </div>
+        `;
+
+        // Safari & Mistico
+        const safari = gi.safari || {};
+        const batchObj = safari.optimalBatch && typeof safari.optimalBatch === 'object' ? safari.optimalBatch : null;
+        const batch = Math.max(6, Math.floor(safeNum(batchObj ? batchObj.ticketsToUse : safari.optimalBatch, 6)));
+        const tickets = safeNum(safari.tickets, 0);
+        const sfActive = fmtCountdown(safari.activeUntil);
+        $('safariHost').innerHTML = `
+          <div class="event-row">
+            <div class="event-info">
+              <b>Safari (${fmtNum(tickets)} tickets)</b>
+              <span class="muted">Lote 6x: ${fmtNum(batch)} · Shiny ${fmtDec(safari.multShiny || 3.04, 2)}x${sfActive ? ` · ativo (${sfActive})` : ''}</span>
+            </div>
+            <button type="button" class="btn sm primary" data-safari-batch="${batch}" ${tickets < 6 ? 'disabled' : ''}>Entrar ${batch}x</button>
+          </div>
+          <div class="event-row">
+            <div class="event-info">
+              <b>Místico</b>
+              <span class="muted">Entrada rápida para eventos do Místico</span>
+            </div>
+            <button type="button" class="btn sm violet" data-mistico-enter="1">Entrar Místico</button>
+          </div>
+        `;
+
+        // Bosses do dia
+        const bossRot = gi.bossRotation || {};
+        const regions = Array.isArray(bossRot.regions) ? bossRot.regions : [];
+        $('bossRotMeta').textContent = `${bossRot.dayKey || '-'}${bossRot.nextAt ? ` · vira em ${fmtCountdown(bossRot.nextAt)}` : ''}`;
+        if (!regions.length) {
+          $('bossHost').innerHTML = '<div class="muted">Conecte a conta para carregar os bosses de hoje.</div>';
+        } else {
+          $('bossHost').innerHTML = regions.map((reg) => {
+            const regName = reg.nome || reg.regiao || reg.region || '?';
+            const regKey = String(reg.region || reg.regiao || regName).toLowerCase();
+            const ch = reg.chances || null;
+            const chTxt = ch
+              ? `TM ${fmtDec(safeNum(ch.tm) * 100, 1)}% · Mega ${fmtDec(safeNum(ch.mega) * 100, 1)}% · Tickets ${fmtDec(safeNum(ch.tickets) * 100, 1)}%`
+              : '';
+            const prizeTxt = reg.prize?.label || reg.prize?.tipo || (typeof reg.prize === 'string' ? reg.prize : '-');
+            const bosses = Array.isArray(reg.bosses) && reg.bosses.length > 0
+              ? reg.bosses
+              : [{ key: reg.key || regKey, premio: prizeTxt, auto: reg.auto }];
+            const rows = bosses.map((b) => {
+              const bKey = b.key || regKey;
+              return `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);">
+                  <div>
+                    <b style="font-size:12px;">${escapeHtml(b.key || regName)}</b>
+                    <div class="muted">${escapeHtml(b.premio || prizeTxt)}</div>
+                  </div>
+                  <div class="boss-acts">
+                    <button type="button" class="btn sm primary" data-boss-enter="${escapeHtml(bKey)}" ${reg.unlocked === false ? 'disabled' : ''}>Entrar</button>
+                    <button type="button" class="btn sm" data-boss-leave="1">Sair</button>
+                    <label style="display:flex;align-items:center;gap:5px;font-size:12px;">
+                      <input type="checkbox" data-boss-auto="${escapeHtml(bKey)}" ${b.auto ? 'checked' : ''} /> Auto
+                    </label>
+                  </div>
+                </div>
+              `;
+            }).join('');
+            return `
+              <div class="boss-card">
+                <div style="display:flex;justify-content:space-between;gap:6px;">
+                  <b>${escapeHtml(String(regName).toUpperCase())}</b>
+                  <span class="muted">${reg.nivelMin ? `Nv ${fmtNum(reg.nivelMin)}` : ''}</span>
+                </div>
+                ${chTxt ? `<div class="muted">${escapeHtml(chTxt)}</div>` : ''}
+                ${rows}
+              </div>
+            `;
+          }).join('');
+        }
+
+        // Ginasios
+        const gyms = gi.gyms || {};
+        const podiums = Array.isArray(gyms.podiums) ? gyms.podiums : [];
+        const cdLeft = fmtCountdown(gyms.nextCooldownAt);
+        const recHtml = gyms.recommendedSummary
+          ? `
+            <div class="event-row">
+              <div class="event-info">
+                <b>Recomendação Dual-Type</b>
+                <span class="muted">${escapeHtml(gyms.recommendedSummary)}</span>
+              </div>
+              ${gyms.recommendedType ? `<button type="button" class="btn sm primary" data-gym-type="${escapeHtml(gyms.recommendedType)}" ${gyms.cooldownReady === false ? 'disabled' : ''}>Desafiar ${escapeHtml(gyms.recommendedType)}</button>` : ''}
+            </div>
+          `
+          : '';
+        const podHtml = podiums.length
+          ? podiums.map((p) => `
+            <div class="event-row">
+              <div class="event-info">
+                <b>${escapeHtml(p.tipo || '?')}</b>
+                <span class="muted">${fmtNum(p.lugar ?? p.pos ?? 1)}o lugar${p.pct != null ? ` (+${fmtNum(p.pct)}%)` : ''}</span>
+              </div>
+              <button type="button" class="btn sm" data-gym-type="${escapeHtml(p.tipo || '')}">Desafiar</button>
+            </div>
+          `).join('')
+          : '<div class="muted">Nenhum pódio ativo no momento.</div>';
+        const curSelGym = $('gymTypeSelect')?.value || (gyms.recommendedType ? String(gyms.recommendedType).toLowerCase() : 'normal');
+        $('gymHost').innerHTML = `
+          <div class="badge-row">
+            <span class="badge good">Buff ativo: +${fmtNum(gyms.activeBuffPct)}%</span>
+            <span class="badge ${gyms.cooldownReady ? 'good' : 'warn'}">${gyms.cooldownReady ? 'Pronto!' : (cdLeft ? `Cooldown: ${cdLeft}` : 'Aguardando')}</span>
+          </div>
+          ${recHtml}
+          ${podHtml}
+          <div class="hunt-controls">
+            <select id="gymTypeSelect" class="select" aria-label="Tipo do ginásio">
+              ${GYM_TYPES.map((t) => `<option value="${t}"${t === curSelGym ? ' selected' : ''}>Ginásio: ${t}</option>`).join('')}
+            </select>
+            <button id="btnGymCustomChallenge" type="button" class="btn primary">Desafiar</button>
+          </div>
+        `;
+
+        // Montar Time PvP
+        const tb = gi.teamBuilder || null;
+        const applyBtn = $('btnApplyPvpTeam');
+        if (!tb) {
+          applyBtn.disabled = true;
+          $('pvpTeamHost').innerHTML = '<div class="muted">Conecte a conta para calcular os slots do Time PvP.</div>';
+        } else {
+          const canApply = Array.isArray(tb.suggestedFormation?.pokemonIds) && tb.suggestedFormation.pokemonIds.length > 0;
+          applyBtn.disabled = !canApply;
+          const slotsHtml = (tb.slots || []).map((s) => `
+            <div class="event-row">
+              <div class="event-info">
+                <b>#${fmtNum(s.slot)} ${escapeHtml(s.name)}</b>
+                <span class="muted">${escapeHtml(s.reason || '')}</span>
+              </div>
+              <span class="badge ${s.ready ? 'good' : 'warn'}">${s.ready ? 'Pronto' : escapeHtml(s.huntName || 'Pendente')}</span>
+            </div>
+          `).join('');
+          $('pvpTeamHost').innerHTML = `
+            <div class="muted">${escapeHtml(tb.summaryText || `Prontos: ${fmtNum(tb.readyCount)}/5`)}</div>
+            ${slotsHtml}
+          `;
+        }
+      }
+
+      function renderSyncTab() {
+        const isMobile = state.role === 'mobile';
+        $('mobilePeerCard').classList.toggle('hidden', !isMobile);
+        $('pcRoleCard').classList.toggle('hidden', isMobile);
+        $('manualAccTitle').textContent = `Credenciais Rápidas (Conta ${state.activeAccount})`;
+
+        if (isMobile) {
+          const p = state.peer || {};
+          const badge = $('peerStatusBadge');
+          badge.className = `badge ${p.online ? 'good' : (p.configured ? 'warn' : '')}`;
+          badge.textContent = p.online ? 'PC Online' : (p.configured ? 'PC Offline' : 'Não pareado');
+          $('peerInfoLine').textContent = p.configured
+            ? `PC: ${p.deviceName || 'Desktop'} (${p.url || '-'})`
+            : 'Conecte este celular ao Nexo PokeBot rodando no PC na mesma rede Wi-Fi.';
+          if (p.url && !$('peerUrlInput').value && document.activeElement !== $('peerUrlInput')) {
+            $('peerUrlInput').value = p.url;
+          }
+        }
+      }
+
+      void bootstrap();
+    })();
+  </script>
+</body>
+</html>

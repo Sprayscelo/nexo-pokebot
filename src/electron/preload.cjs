@@ -93,4 +93,15 @@ contextBridge.exposeInMainWorld('pokeHub', {
         ipcRenderer.on('hub:eco-all-headless', fn);
         return () => ipcRenderer.removeListener('hub:eco-all-headless', fn);
     },
+    getMobileSyncState: () => ipcRenderer.invoke('hub:mobile-sync-state'),
+    startMobileSync: () => ipcRenderer.invoke('hub:mobile-sync-start'),
+    stopMobileSync: () => ipcRenderer.invoke('hub:mobile-sync-stop'),
+    regenerateMobilePin: () => ipcRenderer.invoke('hub:mobile-sync-regen-pin'),
+    exportMobileSyncBundle: (opts) => ipcRenderer.invoke('hub:mobile-sync-export', opts || {}),
+    importMobileSyncBundle: (opts) => ipcRenderer.invoke('hub:mobile-sync-import', opts || {}),
+    onMobileHandoffPaused: (cb) => {
+        const fn = (_ev, data) => cb(data);
+        ipcRenderer.on('hub:mobile-handoff-paused', fn);
+        return () => ipcRenderer.removeListener('hub:mobile-handoff-paused', fn);
+    },
 });

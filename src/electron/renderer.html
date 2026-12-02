@@ -58,6 +58,7 @@
 
       <div class="top-actions">
         <button type="button" class="btn sm eco-btn" id="btnAllHeadless" title="Fecha todos os jogos embutidos e mantém as contas farmando em Headless (~90% menos RAM/CPU)" data-icon="leaf">Modo Eco</button>
+        <button type="button" class="btn sm mobile-sync-btn" id="btnMobileSync" title="Rodar no celular Android (Termux + Sincronização Wi-Fi com QR Code)">Celular</button>
         <div class="bell-wrap" id="bellWrap">
           <button type="button" class="top-icon" id="btnBell" aria-expanded="false" aria-controls="bellPopover" aria-label="Notificações" title="Notificações (tecla B)" data-icon="bell"><span class="bell-count hidden" id="bellCount">0</span></button>
           <div class="top-popover bell-popover hidden" id="bellPopover" role="dialog" aria-label="Notificações">
@@ -1657,6 +1658,74 @@
       </div>
       <div class="shiny-modal-meta" id="probGuideMeta"></div>
       <div class="prob-guide-body" id="probGuideBody"></div>
+    </div>
+  </div>
+  <div class="shiny-modal-backdrop hidden" id="mobileSyncModal" role="dialog" aria-modal="true" aria-labelledby="mobileSyncTitle">
+    <div class="shiny-modal-card mobile-sync-card">
+      <div class="shiny-modal-head">
+        <span class="shiny-modal-title" id="mobileSyncTitle">Celular (Android &amp; Sincronização LAN)</span>
+        <button type="button" class="icon-btn sm" id="btnCloseMobileSync" aria-label="Fechar">×</button>
+      </div>
+      <div class="mobile-sync-body">
+        <div class="mobile-sync-toggle-row">
+          <span class="mobile-status-pill" id="mobileSyncStatusPill">Desligado</span>
+          <button type="button" class="btn sm primary" id="btnMobileSyncToggle">Ligar servidor Celular</button>
+          <button type="button" class="btn sm hidden" id="btnMobileRegenPin">Novo PIN / QR</button>
+        </div>
+
+        <div class="mobile-pair-grid hidden" id="mobilePairBox">
+          <div class="mobile-qr-wrap">
+            <img id="mobileQrImg" width="188" height="188" alt="QR Code de pareamento" />
+          </div>
+          <div class="mobile-pair-info">
+            <div>
+              <span class="mobile-lbl">PIN de pareamento (6 dígitos)</span>
+              <code class="mobile-pin-code" id="mobilePinVal">------</code>
+            </div>
+            <div>
+              <span class="mobile-lbl">Link direto do QR</span>
+              <div class="mobile-copy-row">
+                <code class="mobile-url-code" id="mobilePairUrlVal"></code>
+                <button type="button" class="btn sm" id="btnCopyMobileUrl">Copiar</button>
+              </div>
+            </div>
+            <div>
+              <span class="mobile-lbl">URL local na rede Wi-Fi</span>
+              <div class="mobile-copy-row">
+                <code class="mobile-url-code" id="mobileLanUrlVal"></code>
+                <button type="button" class="btn sm" id="btnCopyLanUrl">Copiar</button>
+              </div>
+            </div>
+            <p class="mobile-pair-note">No Android: escaneie ou cole esse link na aba Sync / PC para puxar as sessões das 4 contas sem precisar logar de novo.</p>
+          </div>
+        </div>
+
+        <div class="mobile-acc-grid" id="mobileAccSummary"></div>
+
+        <div class="mobile-termux-guide">
+          <h4>Guia rápido Android (Termux sem depender do PC)</h4>
+          <p class="mobile-guide-desc">1. Instale o Termux (F-Droid) e execute o comando abaixo para instalar o Nexo PokeBot:</p>
+          <div class="termux-cmd-box">
+            <code id="termuxInstallCmd">pkg update -y &amp;&amp; pkg install -y nodejs-lts git &amp;&amp; curl -fsSL https://raw.githubusercontent.com/felipegakkeku/nexo-pokebot/main/scripts/termux-install.sh | bash</code>
+            <button type="button" class="btn sm" id="btnCopyTermuxCmd">Copiar</button>
+          </div>
+          <p class="mobile-guide-desc">2. Depois da instalação, rode <code>nexo</code> no Termux e abra <code>http://127.0.0.1:17899</code> no Chrome Android.</p>
+        </div>
+
+        <details class="mobile-offline-details">
+          <summary>Backup Offline (sem Wi-Fi / importar JSON do celular)</summary>
+          <div class="mobile-offline-body">
+            <div class="mobile-offline-actions">
+              <button type="button" class="btn sm warn" id="btnMobileExportPause">Copiar pacote + Pausar PC</button>
+              <button type="button" class="btn sm" id="btnMobileExportKeep">Copiar pacote sem pausar</button>
+            </div>
+            <textarea id="mobileJsonInput" class="mobile-json-input" rows="4" placeholder="Cole aqui o JSON exportado do celular para importar no PC..."></textarea>
+            <div class="mobile-offline-import-row">
+              <button type="button" class="btn sm primary" id="btnMobileImportJson">Importar JSON para o PC</button>
+            </div>
+          </div>
+        </details>
+      </div>
     </div>
   </div>
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>

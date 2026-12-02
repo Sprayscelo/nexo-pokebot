@@ -2860,25 +2860,15 @@ function renderSniperCard(data) {
     if (moEl && document.activeElement !== moEl) moEl.value = String(cfg.sniperMinOrbsReserve ?? 0);
 
     const catList = Array.isArray(sn.marketItems) ? sn.marketItems : [];
-    const dl = $('sniperItemsList');
-    if (dl && dl.dataset.count !== String(catList.length)) {
-        dl.dataset.count = String(catList.length);
-        dl.replaceChildren(...catList.map((it) => {
-            const opt = document.createElement('option');
-            opt.value = `${it.name} (#${it.id})`;
-            return opt;
-        }));
-    }
-
     const spList = Array.isArray(sn.marketSpecies) ? sn.marketSpecies : [];
-    const spDl = $('sniperSpeciesList');
-    if (spDl && spDl.dataset.count !== String(spList.length)) {
-        spDl.dataset.count = String(spList.length);
-        spDl.replaceChildren(...spList.map((sp) => {
-            const opt = document.createElement('option');
-            opt.value = `${sp.name} (#${sp.id})`;
-            return opt;
-        }));
+    for (const [id, entries] of [['sniperItemInput', catList], ['sniperPokeInput', spList]]) {
+        const input = $(id);
+        const sig = `${activeAccount}:${entries.length}`;
+        if (!input || input.dataset.catalog === sig) continue;
+        input.dataset.catalog = sig;
+        window.nexoSearchPicker.update(input, entries.map(({ id, name }) => ({
+            id, name, label: `${name} (#${id})`,
+        })));
     }
 
     const rules = Array.isArray(sn.rules) ? sn.rules : [];
@@ -3848,8 +3838,6 @@ function setToastPos(pos) {
     toastsEnabled = valid !== 'off';
     try {
         localStorage.setItem('nexo_toast_enabled', toastsEnabled ? '1' : '0');
-    // O sino tem canal próprio: guarda o aviso mesmo com o aviso flutuante (Hub) desligado
-    if (event) hubHook('bellFromToast', { event, text: text || card?.name || '', account });
         if (valid !== 'off') localStorage.setItem('nexo_toast_pos', valid);
     } catch { /* ignore */ }
     applyToastPosition();
@@ -3860,6 +3848,8 @@ function showToast({
     kind = 'info', title = 'Nexo PokeBot', text = '', account = null, onClick = null,
     actionLabel = '', card = null, duration = 0, event = '',
 } = {}) {
+    // O sino tem canal próprio: guarda o aviso mesmo com o aviso flutuante (Hub) desligado
+    if (event) hubHook('bellFromToast', { event, text: text || card?.name || '', account });
     if (event && soundCfg?.events?.[event]?.toast === false) return;
     const meta = toastVisualMeta({ kind, text, event, card });
     hubHook('recordEvent', { kind, title, text, account, event, card, ts: Date.now() });
@@ -5591,6 +5581,124 @@ function closeProbGuideModal() {
     $('probGuideModal')?.classList.add('hidden');
 }
 
+let mobileSyncState = null;
+
+function renderMobileSyncModal(state = mobileSyncState) {
+    mobileSyncState = state || null;
+    const running = Boolean(state?.running);
+
+    const topBtn = $('btnMobileSync');
+    if (topBtn) {
+        topBtn.classList.toggle('active-toggle', running);
+        topBtn.title = running
+            ? 'Servidor Celular ativo na rede Wi-Fi (clique para ver QR Code e PIN)'
+            : 'Rodar no celular Android (Termux + Sincronização Wi-Fi com QR Code)';
+    }
+
+    const modal = $('mobileSyncModal');
+    if (!modal) return;
+
+    const pill = $('mobileSyncStatusPill');
+    if (pill) {
+        setText(pill, running ? 'Ativo na rede Wi-Fi' : 'Desligado');
+        pill.classList.toggle('on', running);
+    }
+
+    const toggleBtn = $('btnMobileSyncToggle');
+    if (toggleBtn) {
+        setText(toggleBtn, running ? 'Desligar' : 'Ligar servidor Celular');
+        toggleBtn.classList.toggle('danger', running);
+        toggleBtn.classList.toggle('primary', !running);
+    }
+
+    $('btnMobileRegenPin')?.classList.toggle('hidden', !running);
+    $('mobilePairBox')?.classList.toggle('hidden', !running);
+
+    const qrImg = $('mobileQrImg');
+    if (qrImg) {
+        if (running && state?.qrSvg) {
+            qrImg.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(state.qrSvg)}`;
+        } else {
+            qrImg.removeAttribute('src');
+        }
+    }
+
+    setText($('mobilePinVal'), running ? (state?.pin || '------') : '------');
+    setText($('mobilePairUrlVal'), running ? (state?.pairUrl || '') : '');
+    setText($('mobileLanUrlVal'), running ? (state?.lanUrl || state?.lanUrls?.[0] || state?.localUrl || '') : '');
+
+    const summaryEl = $('mobileAccSummary');
+    if (summaryEl) {
+        const list = Array.isArray(state?.accountsSummary) && state.accountsSummary.length
+            ? state.accountsSummary
+            : ACCOUNTS.map((acc) => ({
+                account: acc,
+                nick: `Conta ${acc}`,
+                hasSession: false,
+                hasTwitch: false,
+                hasKick: false,
+                status: 'offline',
+            }));
+        const html = list.map((item) => {
+            const acc = Number(item.account);
+            const nick = escapeHtml(item.nick || `Conta ${acc}`);
+            const stKey = item.status || 'offline';
+            const stLabel = escapeHtml(STATUS_LABELS[stKey] || stKey);
+            const pokeCls = item.hasSession ? 'ok' : '';
+            const twCls = item.hasTwitch ? 'ok' : '';
+            const kkCls = item.hasKick ? 'ok' : '';
+            return `<div class="mobile-acc-chip">
+              <div class="mobile-acc-top">
+                <b>${acc}. ${nick}</b>
+                <span class="mobile-acc-status">${stLabel}</span>
+              </div>
+              <div class="mobile-acc-badges">
+                <span class="mobile-acc-badge ${pokeCls}">PokeIdle ${item.hasSession ? '✓' : '✗'}</span>
+                <span class="mobile-acc-badge ${twCls}">Twitch ${item.hasTwitch ? '✓' : '✗'}</span>
+                <span class="mobile-acc-badge ${kkCls}">Kick ${item.hasKick ? '✓' : '✗'}</span>
+              </div>
+            </div>`;
+        }).join('');
+        setHtml(summaryEl, html);
+    }
+}
+
+async function refreshMobileSyncState() {
+    if (typeof window.pokeHub?.getMobileSyncState !== 'function') return null;
+    try {
+        const st = await window.pokeHub.getMobileSyncState();
+        renderMobileSyncModal(st);
+        return st;
+    } catch {
+        return null;
+    }
+}
+
+async function openMobileSyncModal() {
+    const modal = $('mobileSyncModal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    await refreshMobileSyncState();
+}
+
+function closeMobileSyncModal() {
+    $('mobileSyncModal')?.classList.add('hidden');
+}
+
+async function copyMobileText(text, successText) {
+    const value = String(text || '').trim();
+    if (!value) {
+        showToast({ kind: 'warn', title: 'Celular', text: 'Nada para copiar no momento.' });
+        return;
+    }
+    try {
+        await navigator.clipboard.writeText(value);
+        showToast({ kind: 'ok', title: 'Celular', text: successText });
+    } catch {
+        showToast({ kind: 'error', title: 'Celular', text: 'Não foi possível copiar para a área de transferência.' });
+    }
+}
+
 function renderGameIntel(data) {
     if (!data) return;
     const csvExp = data?.gameIntel?.lastCsvExport;
@@ -6605,8 +6713,112 @@ function wireEvents() {
     $('probGuideModal')?.addEventListener('click', (ev) => {
         if (ev.target === $('probGuideModal')) closeProbGuideModal();
     });
+    $('btnMobileSync')?.addEventListener('click', () => { void openMobileSyncModal(); });
+    $('btnCloseMobileSync')?.addEventListener('click', () => closeMobileSyncModal());
+    $('mobileSyncModal')?.addEventListener('click', (ev) => {
+        if (ev.target === $('mobileSyncModal')) closeMobileSyncModal();
+    });
+    $('btnMobileSyncToggle')?.addEventListener('click', async () => {
+        const btn = $('btnMobileSyncToggle');
+        if (btn) btn.disabled = true;
+        try {
+            const wasRunning = Boolean(mobileSyncState?.running);
+            const res = wasRunning
+                ? await window.pokeHub.stopMobileSync()
+                : await window.pokeHub.startMobileSync();
+            renderMobileSyncModal(res?.state || await window.pokeHub.getMobileSyncState());
+            if (res?.ok === false) {
+                showToast({ kind: 'error', title: 'Celular', text: res.error || 'Falha ao alternar servidor Celular.' });
+            } else {
+                showToast({
+                    kind: 'ok',
+                    title: 'Celular',
+                    text: wasRunning ? 'Servidor Celular desligado.' : 'Servidor Celular ativo na rede Wi-Fi!',
+                });
+            }
+        } catch (err) {
+            showToast({ kind: 'error', title: 'Celular', text: err?.message || 'Erro ao alternar servidor Celular.' });
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    });
+    $('btnMobileRegenPin')?.addEventListener('click', async () => {
+        try {
+            const res = await window.pokeHub.regenerateMobilePin();
+            renderMobileSyncModal(res?.state || await window.pokeHub.getMobileSyncState());
+            showToast({ kind: 'ok', title: 'Celular', text: 'Novo PIN e QR Code gerados.' });
+        } catch (err) {
+            showToast({ kind: 'error', title: 'Celular', text: err?.message || 'Falha ao gerar novo PIN.' });
+        }
+    });
+    $('btnCopyMobileUrl')?.addEventListener('click', () => {
+        void copyMobileText($('mobilePairUrlVal')?.textContent, 'Link de pareamento copiado!');
+    });
+    $('btnCopyLanUrl')?.addEventListener('click', () => {
+        void copyMobileText($('mobileLanUrlVal')?.textContent, 'URL na rede Wi-Fi copiada!');
+    });
+    $('btnCopyTermuxCmd')?.addEventListener('click', () => {
+        void copyMobileText($('termuxInstallCmd')?.textContent, 'Comando Termux copiado!');
+    });
+    $('btnMobileExportPause')?.addEventListener('click', async () => {
+        try {
+            const res = await window.pokeHub.exportMobileSyncBundle({ pauseSource: true });
+            if (res?.snapshots) {
+                snapshots = res.snapshots;
+                renderAll();
+            }
+            if (res?.ok && res?.json) {
+                await copyMobileText(res.json, 'Pacote JSON copiado e contas do PC pausadas!');
+                await refreshMobileSyncState();
+            } else {
+                showToast({ kind: 'error', title: 'Celular', text: res?.error || 'Falha ao exportar pacote.' });
+            }
+        } catch (err) {
+            showToast({ kind: 'error', title: 'Celular', text: err?.message || 'Falha ao exportar pacote.' });
+        }
+    });
+    $('btnMobileExportKeep')?.addEventListener('click', async () => {
+        try {
+            const res = await window.pokeHub.exportMobileSyncBundle({ pauseSource: false });
+            if (res?.ok && res?.json) {
+                await copyMobileText(res.json, 'Pacote JSON copiado (PC mantido ativo).');
+            } else {
+                showToast({ kind: 'error', title: 'Celular', text: res?.error || 'Falha ao exportar pacote.' });
+            }
+        } catch (err) {
+            showToast({ kind: 'error', title: 'Celular', text: err?.message || 'Falha ao exportar pacote.' });
+        }
+    });
+    $('btnMobileImportJson')?.addEventListener('click', async () => {
+        const input = $('mobileJsonInput');
+        const json = input?.value?.trim() || '';
+        if (!json) {
+            showToast({ kind: 'warn', title: 'Celular', text: 'Cole o JSON exportado do celular primeiro.' });
+            return;
+        }
+        try {
+            const res = await window.pokeHub.importMobileSyncBundle({ json });
+            if (res?.snapshots) {
+                snapshots = res.snapshots;
+                renderAll();
+            }
+            if (res?.ok) {
+                if (input) input.value = '';
+                await refreshMobileSyncState();
+                const count = Array.isArray(res.imported) ? res.imported.length : 0;
+                showToast({ kind: 'ok', title: 'Celular', text: `Importação concluída (${count} conta(s) atualizada(s)).` });
+            } else {
+                showToast({ kind: 'error', title: 'Celular', text: res?.error || 'JSON inválido ou incompatível.' });
+            }
+        } catch (err) {
+            showToast({ kind: 'error', title: 'Celular', text: err?.message || 'Erro ao importar JSON.' });
+        }
+    });
     document.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Escape') closeProbGuideModal();
+        if (ev.key === 'Escape') {
+            closeProbGuideModal();
+            closeMobileSyncModal();
+        }
     });
     $('evolutionDexBox')?.addEventListener('click', (ev) => {
         const btn = ev.target.closest('button[data-evo-poke]');
@@ -7008,6 +7220,19 @@ function wireEvents() {
         void closeAllEmbeddedToHeadless();
     });
 
+    window.pokeHub.onMobileHandoffPaused?.(({ accounts } = {}) => {
+        const list = Array.isArray(accounts) && accounts.length ? accounts : ACCOUNTS;
+        for (const acc of list) {
+            const num = Number(acc);
+            if (webviews.has(num)) {
+                void closeEmbeddedForAccount(num, { startHeadless: false });
+            }
+        }
+        if (!$('mobileSyncModal')?.classList.contains('hidden')) {
+            void refreshMobileSyncState();
+        }
+    });
+
     if (typeof window.pokeHub.onAviso === 'function') {
         window.pokeHub.onAviso((a) => {
             if (!a) return;
@@ -7063,6 +7288,9 @@ async function init() {
     wireEvents();
     if (typeof window.pokeHub.getUpdateState === 'function') {
         window.pokeHub.getUpdateState().then(renderUpdateUi).catch(() => {});
+    }
+    if (typeof window.pokeHub.getMobileSyncState === 'function') {
+        void refreshMobileSyncState();
     }
     await pollSnapshots();
     startPolling();

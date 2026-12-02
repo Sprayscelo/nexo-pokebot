@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startGuiServer } from '../headless/gui-server.mjs';
+import { createMobileSyncServer, exportSyncBundle, importSyncBundle } from '../headless/mobile-sync.mjs';
 import { prepareDataRoot } from '../headless/data-dir.mjs';
 import { createPerfSampler } from './perf-meter.mjs';
 import { ensureHuntExtension } from '../headless/hunt-ext-install.mjs';
@@ -484,6 +485,150 @@ async function startAccountServer(account) {
     const entry = { account, instance, port: instance.port, attached: null };
     servers.set(account, entry);
     return entry;
+}
+
+const MOBILE_PREFS_PATH = join(DATA_ROOT, '.pokebot-mobile-prefs.json');
+let mobileSyncServer = null;
+
+function readMobileSyncPrefs() {
+    try {
+        if (!existsSync(MOBILE_PREFS_PATH)) return { enabled: false };
+        const parsed = JSON.parse(readFileSync(MOBILE_PREFS_PATH, 'utf8'));
+        return { enabled: Boolean(parsed?.enabled) };
+    } catch {
+        return { enabled: false };
+    }
+}
+
+function writeMobileSyncPrefs(prefs) {
+    try {
+        mkdirSync(DATA_ROOT, { recursive: true });
+        writeFileSync(MOBILE_PREFS_PATH, JSON.stringify({ enabled: Boolean(prefs?.enabled) }, null, 2), 'utf8');
+    } catch {
+        // ignore
+    }
+}
+
+function getControllersMap() {
+    const m = new Map();
+    for (const acc of ACCOUNT_IDS) {
+        const ctrl = servers.get(acc)?.instance?.controller;
+        if (ctrl) m.set(acc, ctrl);
+    }
+    return m;
+}
+
+function getMobileAccountsSummary() {
+    const out = [];
+    for (const acc of ACCOUNT_IDS) {
+        const entry = servers.get(acc);
+        const ctrl = entry?.instance?.controller;
+        const rawSess = ctrl?.getRawSession?.() || null;
+        const live = ctrl?.getLiveCredentials?.() || null;
+        const snap = ctrl?.getSnapshot?.({ includeHunts: false, advisorLists: false }) || null;
+        const snapNick = snap?.trainer?.nick && snap.trainer.nick !== '-' ? snap.trainer.nick : null;
+        out.push({
+            account: acc,
+            nick: rawSess?.nick || snapNick || `Conta ${acc}`,
+            hasSession: Boolean(rawSess?.token && rawSess?.nick),
+            hasTwitch: Boolean(live?.twitchToken),
+            hasKick: Boolean(live?.kickToken),
+            status: snap?.status || 'offline',
+            embeddedOpen: Boolean(entry?.attached),
+        });
+    }
+    return out;
+}
+
+async function releaseAccountsForMobileHandoff(accs = ACCOUNT_IDS, { pauseHeadless = false } = {}) {
+    const list = (Array.isArray(accs) && accs.length ? accs : ACCOUNT_IDS).map(Number);
+    let hadAttached = false;
+    for (const acc of list) {
+        const entry = servers.get(acc);
+        if (!entry) continue;
+        if (entry.attached) {
+            hadAttached = true;
+            const { onDetach } = entry.attached;
+            entry.attached = null;
+            try { onDetach(); } catch { /* ignore */ }
+        }
+        if (pauseHeadless) {
+            try { await entry.instance?.controller?.pause?.(); } catch { /* ignore */ }
+        }
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('hub:mobile-handoff-paused', { accounts: list });
+    }
+    if (hadAttached) {
+        await new Promise((resolveWait) => setTimeout(resolveWait, 150));
+    }
+    refreshTrayMenu();
+}
+
+async function startPcMobileSyncServer() {
+    if (mobileSyncServer) return mobileSyncServer;
+    const baseOpts = {
+        getControllers: getControllersMap,
+        role: 'pc',
+        host: '0.0.0.0',
+        port: 17899,
+        dataRoot: DATA_ROOT,
+        onBeforeHandoffOut: (accs) => releaseAccountsForMobileHandoff(accs, { pauseHeadless: false }),
+        log: (msg) => console.log('[mobile-sync]', msg),
+    };
+    try {
+        mobileSyncServer = await createMobileSyncServer(baseOpts);
+    } catch (err) {
+        if (err?.code === 'EADDRINUSE') {
+            mobileSyncServer = await createMobileSyncServer({ ...baseOpts, port: 0 });
+        } else {
+            throw err;
+        }
+    }
+    return mobileSyncServer;
+}
+
+async function stopPcMobileSyncServer() {
+    if (!mobileSyncServer) return;
+    const srv = mobileSyncServer;
+    mobileSyncServer = null;
+    await srv.close();
+}
+
+function getMobileSyncState() {
+    if (mobileSyncServer) {
+        const info = mobileSyncServer.getPairingInfo();
+        const lanIps = Array.isArray(info.lanUrls)
+            ? info.lanUrls.map((u) => {
+                try { return new URL(u).hostname; } catch { return ''; }
+            }).filter(Boolean)
+            : [];
+        return {
+            running: true,
+            host: mobileSyncServer.host || '0.0.0.0',
+            lanIps,
+            pairUrls: info.pairUrl ? [info.pairUrl] : [],
+            clientsCount: 0,
+            ...info,
+            accountsSummary: getMobileAccountsSummary(),
+        };
+    }
+    return {
+        running: false,
+        port: 17899,
+        host: '0.0.0.0',
+        lanIps: [],
+        lanUrl: '',
+        lanUrls: [],
+        localUrl: '',
+        pairUrl: '',
+        pin: '',
+        pairCode: '',
+        pairUrls: [],
+        qrSvg: '',
+        clientsCount: 0,
+        accountsSummary: getMobileAccountsSummary(),
+    };
 }
 
 let loadedHuntExtDir = null;
@@ -2492,6 +2637,65 @@ function registerIpcHandlers() {
         }
         return false;
     });
+
+    ipcMain.handle('hub:mobile-sync-state', () => getMobileSyncState());
+
+    ipcMain.handle('hub:mobile-sync-start', async () => {
+        try {
+            await startPcMobileSyncServer();
+            writeMobileSyncPrefs({ enabled: true });
+            return { ok: true, state: getMobileSyncState() };
+        } catch (err) {
+            return { ok: false, error: err?.message || 'Falha ao iniciar servidor Celular.', state: getMobileSyncState() };
+        }
+    });
+
+    ipcMain.handle('hub:mobile-sync-stop', async () => {
+        await stopPcMobileSyncServer();
+        writeMobileSyncPrefs({ enabled: false });
+        return { ok: true, state: getMobileSyncState() };
+    });
+
+    ipcMain.handle('hub:mobile-sync-regen-pin', () => {
+        mobileSyncServer?.regenerateCredentials();
+        return { ok: true, state: getMobileSyncState() };
+    });
+
+    ipcMain.handle('hub:mobile-sync-export', async (_ev, { pauseSource = false, accounts = ACCOUNT_IDS } = {}) => {
+        const targetAccounts = Array.isArray(accounts) && accounts.length ? accounts.map(Number) : ACCOUNT_IDS;
+        if (pauseSource) {
+            await releaseAccountsForMobileHandoff(targetAccounts, { pauseHeadless: true });
+        }
+        const bundle = exportSyncBundle(getControllersMap(), { source: 'pc', accounts: targetAccounts });
+        return {
+            ok: true,
+            json: JSON.stringify(bundle, null, 2),
+            bundle,
+            snapshots: getAllSnapshots(),
+        };
+    });
+
+    ipcMain.handle('hub:mobile-sync-import', async (_ev, { json, bundle, autoStart = false, overwriteConfig = true } = {}) => {
+        let parsed = bundle;
+        if (!parsed && typeof json === 'string') {
+            const trimmed = json.trim();
+            if (!trimmed) {
+                return { ok: false, error: 'Cole o JSON exportado do celular antes de importar.', snapshots: getAllSnapshots() };
+            }
+            try {
+                parsed = JSON.parse(trimmed);
+            } catch {
+                return { ok: false, error: 'JSON invalido. Verifique o texto colado.', snapshots: getAllSnapshots() };
+            }
+        }
+        const res = importSyncBundle(getControllersMap(), parsed, {
+            overwriteConfig: overwriteConfig !== false,
+            autoStart: autoStart === true,
+            log: (msg) => console.log('[mobile-sync]', msg),
+        });
+        refreshTrayMenu();
+        return { ...res, snapshots: getAllSnapshots() };
+    });
 }
 
 async function createMainWindow() {
@@ -2568,6 +2772,11 @@ app.on('before-quit', (ev) => {
     closeExtraWindows();
     const closing = [...servers.values()].map((entry) => entry.instance.close().catch(() => {}));
     servers.clear();
+    if (mobileSyncServer) {
+        const syncSrv = mobileSyncServer;
+        mobileSyncServer = null;
+        closing.push(syncSrv.close().catch(() => {}));
+    }
     for (const popup of actionPopups.values()) {
         try { if (!popup.isDestroyed()) popup.destroy(); } catch { /* ignore */ }
     }
@@ -2592,6 +2801,11 @@ app.whenReady().then(async () => {
     if (await bootMainSync()) return;
     updateState.mainReady = mainReadyFromState();
     await Promise.all(ACCOUNT_IDS.map((acc) => startAccountServer(acc)));
+    if (readMobileSyncPrefs().enabled) {
+        void startPcMobileSyncServer().catch((err) => {
+            console.warn('[mobile-sync] Falha ao iniciar servidor LAN:', err?.message || err);
+        });
+    }
     await loadHuntExtensionIntoPartitions();
     // Garante o /hunt mesmo para quem nunca instalou a extensão no navegador (roda em segundo plano).
     void syncHuntExtension();
