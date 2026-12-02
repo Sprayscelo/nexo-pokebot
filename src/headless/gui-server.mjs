@@ -4670,9 +4670,16 @@ export function createHeadlessController(options = {}) {
             typeChart: lastWelcome?.tabelaTipos || null,
             diaSazonal: seasonalDayState || state?.diaSazonal || null,
         };
-        const effectiveTargetSlug = (config.farmObjective === 'pokedex' || config.farmObjective === 'topcatch' || config.farmObjective === 'bestiary' || config.farmObjective === 'team-pvp') && objectiveTargetSlug
+        const isAutoSwapActive = (
+            config.farmObjective === 'pokedex' ||
+            config.farmObjective === 'topcatch' ||
+            config.farmObjective === 'bestiary' ||
+            config.farmObjective === 'team-pvp'
+        ) && Boolean(objectiveTargetSlug);
+        const isGuideAuto = config.huntGuideMode === 'auto' && Boolean(huntGuideTarget);
+        const effectiveTargetSlug = isAutoSwapActive
             ? objectiveTargetSlug
-            : (config.huntGuideMode === 'auto' && huntGuideTarget ? huntGuideTarget : config.targetHuntSlug);
+            : (isGuideAuto ? huntGuideTarget : (tracker.lastHuntSlug || null));
         const syncedNow = getSyncedNowMs();
         const evolutionReadyList = config.autoPokedexEvolve === true ? buildEvolutionReadyList(state) : null;
         const bossRotation = config.autoBossEnabled === true ? buildBossRotation(state, syncedNow) : null;
@@ -4681,9 +4688,7 @@ export function createHeadlessController(options = {}) {
             state,
             field,
             catalog: evalCatalog,
-            config: effectiveTargetSlug
-                ? { ...config, targetHuntSlug: effectiveTargetSlug }
-                : config,
+            config: { ...config, targetHuntSlug: effectiveTargetSlug },
             tracker,
             nowMs: syncedNow,
             forceRestock,
@@ -4851,6 +4856,7 @@ export function createHeadlessController(options = {}) {
                 stats.spentGold += Number(catalog.itemPrices?.[revId] ?? DEFAULT_ITEM_PRICES[revId] ?? DEFAULT_ITEM_PRICES[ITEM_IDS.REVIVE] ?? 0);
             } else if (kind === 'morte' && e.quem === 'jogador') {
                 stats.playerDeaths += 1;
+                tracker.lastPlayerDeathAt = ts;
             } else if (kind === 'morte' && e.quem !== 'jogador') {
                 stats.kills += 1;
                 if (stats.lastKillAt > 0) {
@@ -5437,7 +5443,13 @@ export function createHeadlessController(options = {}) {
             syncCombatTimersFromState(m.estado, state);
             syncTopCatchFromState(state);
             checkGymPodiumLoss(state, lastMsgAt);
-            tracker.lastHuntSlug = state?.huntSlug || tracker.lastHuntSlug;
+            if (state?.noCentro === true) {
+                tracker.manualCenter = true;
+                tracker.lastHuntSlug = state?.huntSlug || null;
+            } else {
+                tracker.manualCenter = false;
+                tracker.lastHuntSlug = state?.huntSlug || tracker.lastHuntSlug;
+            }
             {
                 const nickTxt = state?.nick || session?.nick || '-';
                 const slugNow = state?.huntSlug || '';
@@ -5447,10 +5459,6 @@ export function createHeadlessController(options = {}) {
                     : `Conectado ao servidor como ${nickTxt}${huntTxt}.`);
             }
 
-            if (!isBridge && config.farmObjective === 'off' && config.targetHuntSlug && state?.huntSlug !== config.targetHuntSlug && !state?.torre) {
-                pushLog('info', `Selecionando hunt configurada: ${config.targetHuntSlug}`);
-                sendFrame({ t: 'hunt.select', slug: config.targetHuntSlug });
-            }
             if (towerLigada || state?.torre) {
                 requestTowerSync({ force: true, includeRanking: true });
             }
@@ -5498,9 +5506,18 @@ export function createHeadlessController(options = {}) {
         }
 
         if (m.t === 'estado') {
+            const prevNoCentro = merger.getState()?.noCentro === true;
             liveBridge.ingestWsMessage(m);
             if (m.estado) merger.merge(m.estado);
             const state = merger.getState();
+            if (state?.noCentro === true && !prevNoCentro) {
+                const recentDeath = nowFn() - Number(tracker.lastPlayerDeathAt || 0) <= 15_000;
+                if (!recentDeath && !tracker.towerPendingEntry) {
+                    tracker.manualCenter = true;
+                }
+            } else if (state?.noCentro === false && state?.huntSlug) {
+                tracker.manualCenter = false;
+            }
             towerLigada = Boolean(m.torre?.ligada || state?.torre || towerLigada);
             if (state?.diaSazonal) {
                 const ds = state.diaSazonal;
@@ -6550,6 +6567,7 @@ export function createHeadlessController(options = {}) {
             return false;
         }
         if (state?.noCentro) {
+            tracker.manualCenter = true;
             if (sendFrame({ t: 'centro.curar' })) {
                 pushLog('ok', 'Equipe curada no Centro Médico.');
                 return true;
@@ -6566,6 +6584,7 @@ export function createHeadlessController(options = {}) {
             return false;
         }
         if (sendFrame({ t: 'centro.ir' })) {
+            tracker.manualCenter = true;
             pushLog('ok', 'Indo para o Centro Médico.');
             return true;
         }
@@ -6585,6 +6604,7 @@ export function createHeadlessController(options = {}) {
                 pushLog('warn', 'Torre Eterna ativa: saia da Torre antes de trocar de hunt.');
                 return false;
             }
+            tracker.manualCenter = false;
             const waitMs = Math.max(getCombatLockMs(state), getHuntSwapLockMs());
             if (waitMs > 0) {
                 pendingHuntSlug = cleanSlug;

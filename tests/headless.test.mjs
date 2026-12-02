@@ -4771,3 +4771,115 @@ test('wave2: frames recebidos, gameIntel completo, gym-lost, sessionRolls e prob
         controller.stop();
     }
 });
+
+test('troca de hunt desligada nao inicia hunt ao conectar nem tira do Centro manual, mas recupera apos morte', () => {
+    const t0 = Date.UTC(2026, 11, 2, 17, 30, 0);
+    const field = createFieldTracker();
+    const baseState = {
+        nick: 'AshCentro',
+        level: 50,
+        noCentro: true,
+        centroLivreEm: 0,
+        automation: { autoPotion: true, autoRevive: true, autoVoltarHunt: false },
+    };
+
+    // 1. evaluateHeadlessTick com ensureNativeAutoHeal=false nao envia hunt.select ao curar no Centro
+    const trackerOff = { lastHuntSlug: 'hunt-antiga' };
+    const noHealReturn = evaluateHeadlessTick({
+        state: baseState,
+        field,
+        config: { ensureNativeAutoHeal: false, restockEnabled: false, targetHuntSlug: 'hunt-antiga' },
+        tracker: trackerOff,
+        nowMs: t0,
+    });
+    assert.ok(noHealReturn.some((a) => a.t === 'centro.curar'));
+    assert.equal(noHealReturn.some((a) => a.t === 'hunt.select'), false);
+
+    // 2. evaluateHeadlessTick com tracker.manualCenter=true nao envia hunt.select nem apos 4s preso
+    const trackerManual = { manualCenter: true, lastHuntSlug: 'hunt-antiga' };
+    evaluateHeadlessTick({
+        state: baseState,
+        field,
+        config: { ensureNativeAutoHeal: true, restockEnabled: false, targetHuntSlug: 'hunt-antiga' },
+        tracker: trackerManual,
+        nowMs: t0,
+    });
+    const manualAfterWait = evaluateHeadlessTick({
+        state: baseState,
+        field,
+        config: { ensureNativeAutoHeal: true, restockEnabled: false, targetHuntSlug: 'hunt-antiga' },
+        tracker: trackerManual,
+        nowMs: t0 + 6000,
+    });
+    assert.equal(manualAfterWait.some((a) => a.t === 'hunt.select'), false);
+
+    // 3. Headless controller conectando no Centro ou em outra hunt com targetHuntSlug antigo salvo nao envia hunt.select
+    const dir = mkdtempSync(join(tmpdir(), 'pb-no-autohunt-'));
+    let nowMs = t0;
+    try {
+        const sent = [];
+        let fakeWs = null;
+        const controller = createHeadlessController({
+            cwd: dir,
+            configPath: join(dir, 'cfg.json'),
+            nowFn: () => nowMs,
+            disableHeadlessHuntGuide: true,
+            disableBrowserProfileSync: true,
+            initialConfig: {
+                targetHuntSlug: 'hunt-velha-salva',
+                huntGuideMode: 'off',
+                farmObjective: 'off',
+                ensureNativeAutoHeal: true,
+                restockEnabled: false,
+                dailyPassEnabled: false,
+                preyEnabled: false,
+                liveEnabled: false,
+            },
+            resolveSession: () => ({ nick: 'AshCentro', token: makeFakeJwt({ nick: 'AshCentro', exp: Date.now() + 3_600_000 }), provedor: 'pokeidle' }),
+            wsFactory: () => {
+                fakeWs = {
+                    readyState: 1,
+                    send(raw) { sent.push(JSON.parse(String(raw))); },
+                    close() { this.readyState = 3; },
+                };
+                return fakeWs;
+            },
+        });
+        try {
+            controller.start();
+            const sendIn = (obj) => fakeWs.onmessage?.({ data: JSON.stringify(obj) });
+            fakeWs.onopen?.();
+            // Caso A: conecta ja no Centro mesmo com targetHuntSlug antigo no config
+            sendIn({
+                t: 'welcome',
+                hunts: [{ slug: 'hunt-velha-salva', nome: 'Antiga' }, { slug: 'hunt-atual', nome: 'Atual' }],
+                estado: { cheio: true, nick: 'AshCentro', level: 50, noCentro: true, centroLivreEm: 0, huntSlug: null },
+            });
+            nowMs += 6000;
+            sendIn({ t: 'estado', estado: { noCentro: true, centroLivreEm: 0 } });
+            assert.equal(sent.some((f) => f.t === 'hunt.select'), false, 'conectar no Centro nao pode puxar hunt antiga');
+
+            // Caso B: jogador entra em hunt-atual -> reconectar ou ir manualmente ao Centro nao puxa hunt-velha-salva
+            sendIn({ t: 'estado', estado: { noCentro: false, huntSlug: 'hunt-atual' } });
+            assert.equal(sent.some((f) => f.t === 'hunt.select'), false);
+
+            // Ida manual ao Centro (goCenter) fica no Centro mesmo passando 6s
+            controller.triggerAction('center');
+            nowMs += 6000;
+            sendIn({ t: 'estado', estado: { noCentro: true, centroLivreEm: 0 } });
+            assert.equal(sent.some((f) => f.t === 'hunt.select'), false, 'ida manual ao Centro nao pode voltar sozinha');
+
+            // Caso C: volta para hunt-atual e morre em combate -> recupera voltando para hunt-atual (nao hunt-velha-salva!)
+            sendIn({ t: 'estado', estado: { noCentro: false, huntSlug: 'hunt-atual' } });
+            sendIn({ t: 'batalha', ev: [{ k: 'morte', quem: 'jogador' }] });
+            nowMs += 6000;
+            sendIn({ t: 'estado', estado: { noCentro: true, centroLivreEm: 0, automation: { autoPotion: true, autoRevive: true, autoVoltarHunt: false } } });
+            assert.ok(sent.some((f) => f.t === 'hunt.select' && f.slug === 'hunt-atual'), 'morte em combate recupera para hunt-atual');
+            assert.equal(sent.some((f) => f.t === 'hunt.select' && f.slug === 'hunt-velha-salva'), false, 'nunca deve usar hunt-velha-salva');
+        } finally {
+            controller.stop();
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
