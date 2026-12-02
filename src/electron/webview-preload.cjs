@@ -71,6 +71,34 @@ const MAIN_WORLD_HOOK = `(() => {
         }
     };
 
+    window.__pbHideMarketLottery = true;
+    const applyHideMarketLottery = () => {
+        try {
+            const hide = window.__pbHideMarketLottery !== false;
+            let style = document.getElementById('pb-hide-smk-style');
+            if (hide) {
+                if (!style) {
+                    const parent = document.head || document.documentElement;
+                    if (!parent) return;
+                    style = document.createElement('style');
+                    style.id = 'pb-hide-smk-style';
+                    style.textContent = '#smk, .smk, .smk-janela { display: none !important; visibility: hidden !important; pointer-events: none !important; }';
+                    parent.appendChild(style);
+                }
+            } else if (style) {
+                style.remove();
+            }
+        } catch {}
+    };
+    window.__pbSetHideMarketLottery = (hide) => {
+        window.__pbHideMarketLottery = Boolean(hide);
+        applyHideMarketLottery();
+    };
+    applyHideMarketLottery();
+    if (typeof document !== 'undefined' && document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', applyHideMarketLottery, { once: true });
+    }
+
     if (typeof NativeWS === 'function') {
         try {
             window.WebSocket = new Proxy(NativeWS, {

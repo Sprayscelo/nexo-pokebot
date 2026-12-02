@@ -328,6 +328,8 @@ async function openEmbeddedForAccount(acc) {
         setTimeout(() => { void pollPokemonXp(); }, 1_200);
         const needCampo = snapshots[acc]?.config?.caidosEnabled !== false;
         wv.executeJavaScript(`window.__pbSetNeedCampoFeed && window.__pbSetNeedCampoFeed(${JSON.stringify(needCampo)})`).catch(() => {});
+        const hideLottery = snapshots[acc]?.config?.sniperHideLotteryPopup !== false;
+        wv.executeJavaScript(`window.__pbSetHideMarketLottery && window.__pbSetHideMarketLottery(${JSON.stringify(hideLottery)})`).catch(() => {});
         if (!seedDone && res.seedSession) {
             seedDone = true;
             const script = buildSeedJs(res.seedSession);
@@ -2090,6 +2092,9 @@ async function applyConfigTo(acc, config) {
     if (wv && 'caidosEnabled' in config) {
         wv.executeJavaScript(`window.__pbSetNeedCampoFeed && window.__pbSetNeedCampoFeed(${JSON.stringify(Boolean(config.caidosEnabled))})`).catch(() => {});
     }
+    if (wv && 'sniperHideLotteryPopup' in config) {
+        wv.executeJavaScript(`window.__pbSetHideMarketLottery && window.__pbSetHideMarketLottery(${JSON.stringify(Boolean(config.sniperHideLotteryPopup))})`).catch(() => {});
+    }
     return res;
 }
 
@@ -2868,6 +2873,7 @@ function renderSniperCard(data) {
         setText(badge, `Gold ${fmtNum(sn.gold || 0)} · Gemas ${fmtNum(sn.orbs || 0)}`);
     }
     if ($('cSniperEnabled')) $('cSniperEnabled').checked = Boolean(cfg.sniperEnabled);
+    if ($('cSniperHideLotteryPopup')) $('cSniperHideLotteryPopup').checked = cfg.sniperHideLotteryPopup !== false;
     const intEl = $('cSniperInterval');
     if (intEl && document.activeElement !== intEl) intEl.value = String(cfg.sniperIntervalSec ?? 30);
     const mgEl = $('cSniperMinGold');
@@ -6521,6 +6527,7 @@ function wireEvents() {
 
     // Sniper do Mercado
     $('cSniperEnabled')?.addEventListener('change', (ev) => sendAction('set-config', { config: { sniperEnabled: ev.target.checked } }));
+    $('cSniperHideLotteryPopup')?.addEventListener('change', (ev) => applyConfigTo(activeAccount, { sniperHideLotteryPopup: ev.target.checked }));
     $('cAdvisorEnabled')?.addEventListener('change', (ev) => sendAction('set-config', { config: { advisorEnabled: ev.target.checked } }));
     $('cDropRoute')?.addEventListener('change', (ev) => sendAction('set-config', { config: { dropRouteEnabled: ev.target.checked } }));
     $('cDropSellMarket')?.addEventListener('change', (ev) => sendAction('set-config', { config: { dropSellMarket: ev.target.checked } }));

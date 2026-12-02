@@ -308,6 +308,7 @@ const EDITABLE_CONFIG_KEYS = new Set([
     'trainerStepLevels',
     'trainerQueue',
     'sniperEnabled',
+    'sniperHideLotteryPopup',
     'sniperIntervalSec',
     'sniperMinGoldReserve',
     'sniperMinOrbsReserve',
@@ -559,6 +560,7 @@ function buildConfig(prefs = {}, saved = {}, overrides = {}, isolatedAccount = f
         trainerStepLevels: Math.max(5, Math.min(1000, Math.floor(Number(p.trainerStepLevels || 50) || 50))),
         trainerQueue: Array.isArray(p.trainerQueue) ? p.trainerQueue : [],
         sniperEnabled: Boolean(p.sniperEnabled ?? false),
+        sniperHideLotteryPopup: p.sniperHideLotteryPopup ?? true,
         sniperIntervalSec: Math.max(10, Math.min(300, Math.floor(Number(p.sniperIntervalSec || 30) || 30))),
         sniperMinGoldReserve: Math.max(0, Math.floor(Number(p.sniperMinGoldReserve ?? 0) || 0)),
         sniperMinOrbsReserve: Math.max(0, Math.floor(Number(p.sniperMinOrbsReserve ?? 0) || 0)),
@@ -850,6 +852,7 @@ function normalizeConfigPatch(current, patch = {}) {
         next.trainerQueue = cleaned;
     }
     if (patch.sniperEnabled !== undefined) next.sniperEnabled = Boolean(patch.sniperEnabled);
+    if (patch.sniperHideLotteryPopup !== undefined) next.sniperHideLotteryPopup = Boolean(patch.sniperHideLotteryPopup);
     if (patch.advisorEnabled !== undefined) next.advisorEnabled = Boolean(patch.advisorEnabled);
     normalizeDropPatch(patch, next);
     if (patch.sniperIntervalSec !== undefined) {
@@ -8197,6 +8200,7 @@ export function createHeadlessController(options = {}) {
             },
             sniper: {
                 enabled: Boolean(config.sniperEnabled),
+                hideLotteryPopup: config.sniperHideLotteryPopup !== false,
                 intervalSec: Number(config.sniperIntervalSec || 30),
                 minGoldReserve: Number(config.sniperMinGoldReserve || 0),
                 minOrbsReserve: Number(config.sniperMinOrbsReserve || 0),
