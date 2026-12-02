@@ -43,6 +43,8 @@ let pvpSelectedSlot = 1;
 let pvpSelectedMode = 'padrao';
 let treinoPickA = '';
 let treinoPickB = '';
+let towerSelectedTarget = null;
+let towerShowTomorrow = false;
 const PVP_FORMATIONS_KEY = 'nexo.pvpFormations.v1';
 // Listas do consultor vêm à parte, só com o card à vista (o snapshot de 1,25 s traz só o resumo).
 const ADVISOR_FETCH_MS = 15_000;
@@ -2071,6 +2073,11 @@ function readConfigForm() {
         autoBossEnabled: Boolean($('cAutoBossEnabled')?.checked),
         autoBossPrize: $('cAutoBossPrize')?.value || 'mega',
         autoSafariSmart: Boolean($('cAutoSafariSmart')?.checked),
+        autoTowerEnabled: Boolean($('cAutoTowerEnabled')?.checked),
+        autoTowerTarget: $('cAutoTowerTarget')?.value === 'auto' ? 'auto' : (Number($('cAutoTowerTarget')?.value) || 'auto'),
+        autoTowerTeamSwap: Boolean($('cAutoTowerTeamSwap')?.checked ?? true),
+        autoTowerAvoidNearReset: Boolean($('cAutoTowerAvoidNearReset')?.checked ?? true),
+        autoTowerReserveTokens: Math.max(0, Math.min(999, Math.floor(Number($('cAutoTowerReserveTokens')?.value) || 0))),
         autoExtendListings: Boolean($('cAutoExtendListings')?.checked),
         autoOptimizeGear: Boolean($('cAutoOptimizeGear')?.checked),
     };
@@ -2633,6 +2640,15 @@ function renderActiveAccountPanel() {
         if ($('cAutoBossEnabled')) $('cAutoBossEnabled').checked = Boolean(cfg.autoBossEnabled);
         if ($('cAutoBossPrize') && document.activeElement !== $('cAutoBossPrize')) $('cAutoBossPrize').value = cfg.autoBossPrize || 'mega';
         if ($('cAutoSafariSmart')) $('cAutoSafariSmart').checked = Boolean(cfg.autoSafariSmart);
+        if ($('cAutoTowerEnabled')) $('cAutoTowerEnabled').checked = Boolean(cfg.autoTowerEnabled);
+        if ($('cAutoTowerTarget') && document.activeElement !== $('cAutoTowerTarget')) {
+            $('cAutoTowerTarget').value = cfg.autoTowerTarget != null ? String(cfg.autoTowerTarget) : 'auto';
+        }
+        if ($('cAutoTowerTeamSwap')) $('cAutoTowerTeamSwap').checked = cfg.autoTowerTeamSwap !== false;
+        if ($('cAutoTowerAvoidNearReset')) $('cAutoTowerAvoidNearReset').checked = cfg.autoTowerAvoidNearReset !== false;
+        if ($('cAutoTowerReserveTokens') && document.activeElement !== $('cAutoTowerReserveTokens')) {
+            $('cAutoTowerReserveTokens').value = String(cfg.autoTowerReserveTokens ?? 0);
+        }
         if ($('cAutoExtendListings')) $('cAutoExtendListings').checked = Boolean(cfg.autoExtendListings);
         if ($('cAutoOptimizeGear')) $('cAutoOptimizeGear').checked = Boolean(cfg.autoOptimizeGear);
 
@@ -5355,6 +5371,109 @@ function renderEventsMetaCard(data) {
         }
         setHtml(pvpPane, head + rankBadgesHtml + rows + formBoxHtml + treinoHtml + tbHtml);
     }
+
+    // Torre Eterna
+    const trPane = $('intelTowerPane');
+    if (trPane && !trPane.contains(document.activeElement)) {
+        const tower = gi.tower || {};
+        const targets = Array.isArray(tower.targets) && tower.targets.length
+            ? tower.targets
+            : [
+                { alvo: 10, custo: 1 }, { alvo: 20, custo: 2 }, { alvo: 30, custo: 3 },
+                { alvo: 40, custo: 4 }, { alvo: 50, custo: 5 }, { alvo: 60, custo: 6 },
+                { alvo: 100, custo: 10 },
+            ];
+        const tokens = Number(tower.tokens || 0);
+        const suggested = Number(tower.suggestedTarget || 0) || null;
+        if (!towerSelectedTarget || !targets.some((t) => Number(t.alvo) === Number(towerSelectedTarget))) {
+            towerSelectedTarget = suggested || Number(targets[0].alvo);
+        }
+        const pickedTarget = Number(towerSelectedTarget);
+        const pickedObj = targets.find((t) => Number(t.alvo) === pickedTarget) || targets[0];
+        const pickedCost = Number(pickedObj?.custo || 1);
+        const inTower = Boolean(tower.inTower);
+        const pending = tower.pendingEntry || null;
+        const resetLeft = tower.nextResetAt ? fmtCountdownShort(tower.nextResetAt) : '';
+
+        let statusBadge = '<span class="tower-badge off">Fechada</span>';
+        if (inTower) {
+            const tempoTxt = tower.elapsedMs > 0 ? ` · ${fmtEventCountdown(tower.elapsedMs)}` : '';
+            statusBadge = `<span class="tower-badge active">Andar ${fmtNum(tower.floor || 1)}/${fmtNum(tower.target || 10)} (Nv ${fmtNum(tower.floorLevel || 0)} · ${fmtNum(tower.remaining || 0)} restam${tempoTxt})</span>`;
+        } else if (pending) {
+            statusBadge = `<span class="tower-badge wait">Indo ao Centro -> Andar ${fmtNum(pending.target)}</span>`;
+        } else if (tower.enabled) {
+            statusBadge = tower.usedToday
+                ? '<span class="tower-badge used">Entrada usada hoje</span>'
+                : '<span class="tower-badge ready">Entrada livre hoje</span>';
+        }
+
+        const canEnter = Boolean(
+            tower.enabled && !inTower && !pending && !(tower.usedToday && !tower.active) && tokens >= pickedCost
+        );
+        const targetBtns = targets.map((t) => {
+            const alvo = Number(t.alvo);
+            const custo = Number(t.custo);
+            const isSel = alvo === pickedTarget;
+            const isSug = suggested === alvo;
+            const lack = tokens < custo;
+            return `<button type="button" class="btn sm tower-target-btn${isSel ? ' active' : ''}${lack ? ' lack' : ''}" data-tower-target="${alvo}" title="${isSug ? 'Alvo recomendado para sua equipe' : `Andar ${alvo}`}">${alvo === 100 ? '100 Inteira' : `Andar ${alvo}`}<small>${custo}t${isSug ? ' *' : ''}</small></button>`;
+        }).join('');
+
+        const rotObj = towerShowTomorrow ? tower.rotationTomorrow : tower.rotationToday;
+        const rotList = Array.isArray(rotObj?.bosses) ? rotObj.bosses : [];
+        const bossesHtml = rotList.map((b) => {
+            const topDrop = Array.isArray(b.drops) && b.drops.length
+                ? `${Math.round(Number(b.drops[0].chance || 0) * 1000) / 10}% rare`
+                : '';
+            return `<div class="tower-boss-row">` +
+                `<span><b>Andar ${fmtNum(b.andar)}</b> · Nv ${fmtNum(b.nivel || 0)} · ${escapeHtml((b.nomes || []).join(' + ') || '-')}</span>` +
+                `<small>${escapeHtml(b.tema || '')}${topDrop ? ` · ${escapeHtml(topDrop)}` : ''}</small>` +
+                `</div>`;
+        }).join('');
+
+        const rec = tower.weeklyRecord || null;
+        const recHtml = rec
+            ? `Recorde da semana: <b>Andar ${fmtNum(rec.andar)}</b>${rec.posicao ? ` (#${fmtNum(rec.posicao)})` : ''}${rec.tempoMs != null ? ` · ${fmtEventCountdown(rec.tempoMs)}` : ''}`
+            : 'Sem recorde semanal registrado ainda.';
+        const rkRows = Array.isArray(tower.ranking?.linhas) ? tower.ranking.linhas.slice(0, 5) : [];
+        const rkHtml = rkRows.length
+            ? rkRows.map((l, idx) => `<div class="tower-rank-row"><span>#${fmtNum(l.rank ?? idx + 1)} ${escapeHtml(l.nick || '?')}</span><b>Andar ${fmtNum(l.valor ?? l.andar ?? 0)}</b></div>`).join('')
+            : '<div class="hint-text">Clique em Atualizar para carregar o ranking semanal.</div>';
+
+        const sessDrops = Array.isArray(tower.session?.drops) ? tower.session.drops : [];
+        const lastSum = tower.session?.lastSummary || null;
+        const dropsHtml = sessDrops.length
+            ? sessDrops.map((d) => `${escapeHtml(d.nome)} x${fmtNum(d.qtd)}`).join(' · ')
+            : (lastSum ? `Última (${escapeHtml(lastSum.motivo)}): Andar ${fmtNum(lastSum.andarMax)} · ${fmtNum(lastSum.chefes)} chefes` : 'Nenhum drop raro na subida atual.');
+        const marcos = Array.isArray(tower.milestones) ? tower.milestones : [];
+        const marcosHtml = marcos.length
+            ? `Conquistas: ${marcos.map((m) => `<b>${escapeHtml(m.nome)}</b>`).join(', ')}`
+            : 'Conquistas: conclua andares 20, 60 e 100 para desbloquear títulos/outfits.';
+
+        const trHtml = `
+          <div class="intel-pane-sub tower-status-bar">
+            <span>${statusBadge} · Boss Tokens: <b>${fmtNum(tokens)}</b>${resetLeft ? ` · vira 18h em ${escapeHtml(resetLeft)}` : ''}</span>
+            <button type="button" class="btn sm" id="btnTowerRefresh">Atualizar</button>
+          </div>
+          ${tower.nearReset ? '<div class="hint-text" style="color:var(--warn,#f59e0b);margin-bottom:6px;">Atenção: faltam menos de 30 min para a virada das 18h BRT.</div>' : ''}
+          <div class="tower-targets">${targetBtns}</div>
+          <div class="util-btn-row" style="margin:6px 0 8px;">
+            <button type="button" class="btn sm primary" id="btnTowerEnter" data-tower-enter="${pickedTarget}" ${canEnter ? '' : 'disabled'}>Entrar (Andar ${pickedTarget} · ${pickedCost} token${pickedCost === 1 ? '' : 's'})</button>
+            ${(inTower || pending) ? '<button type="button" class="btn sm danger" id="btnTowerLeave">Sair da Torre</button>' : ''}
+          </div>
+          <div class="hint-text" style="margin-bottom:6px;">* Alvo recomendado · ${recHtml} · ${marcosHtml}</div>
+          <div class="hint-text" style="margin-bottom:8px;">Drops: ${dropsHtml}</div>
+          <div class="intel-pane-sub" style="margin-bottom:4px;">
+            <span><b>Chefes (${towerShowTomorrow ? 'Amanhã' : 'Hoje'}: ${escapeHtml(rotObj?.nome || '-')})</b></span>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="btn sm${!towerShowTomorrow ? ' primary' : ''}" data-tower-day="today">Hoje</button>
+              <button type="button" class="btn sm${towerShowTomorrow ? ' primary' : ''}" data-tower-day="tomorrow">Amanhã</button>
+            </div>
+          </div>
+          <div class="tower-boss-grid">${bossesHtml}</div>
+          <div class="tower-rank-list"><b style="font-size:var(--fs-xs);">Top Semanal Torre</b>${rkHtml}</div>`;
+        setHtml(trPane, trHtml);
+    }
 }
 
 function renderOwnListings(data) {
@@ -6961,6 +7080,34 @@ function wireEvents() {
         if (ev.target.closest('#btnGymChallengeSel')) {
             const tipo = $('gymChallengeTypeSel')?.value;
             if (tipo) void runGameAction('gym-challenge', { tipo }, `Desafiar Ginásio ${tipo}`);
+            return;
+        }
+        const towerPick = ev.target.closest('button[data-tower-target]');
+        if (towerPick) {
+            towerSelectedTarget = Number(towerPick.dataset.towerTarget) || 10;
+            if (snapshots[activeAccount]) renderEventsMetaCard(snapshots[activeAccount]);
+            return;
+        }
+        const towerDay = ev.target.closest('button[data-tower-day]');
+        if (towerDay) {
+            towerShowTomorrow = towerDay.dataset.towerDay === 'tomorrow';
+            if (snapshots[activeAccount]) renderEventsMetaCard(snapshots[activeAccount]);
+            return;
+        }
+        if (ev.target.closest('#btnTowerRefresh')) {
+            void runGameAction('tower-info', {}, 'Atualizar Torre Eterna');
+            return;
+        }
+        const towerEnter = ev.target.closest('#btnTowerEnter');
+        if (towerEnter) {
+            const alvo = Number(towerEnter.dataset.towerEnter || towerSelectedTarget) || 10;
+            void runGameAction('tower-enter', { alvo }, `Entrar na Torre (Andar ${alvo})`);
+            return;
+        }
+        if (ev.target.closest('#btnTowerLeave')) {
+            if (window.confirm('Sair da Torre Eterna agora? Os Boss Tokens gastos não voltam.')) {
+                void runGameAction('tower-leave', {}, 'Sair da Torre Eterna');
+            }
         }
     });
     $('eventsMetaCard')?.addEventListener('change', (ev) => {

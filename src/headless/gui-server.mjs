@@ -142,6 +142,23 @@ import {
     getPlatformRateLimit,
 } from '../modules/live-rewards.js';
 import { createHeadlessHuntGuideEvaluator, describeHuntGuide, readHuntGuideInPage, applyOptimizedRanking, OPTIMIZED_METRIC } from './hunt-guide.mjs';
+import {
+    TORRE_TOKEN_ID,
+    CUSTOS_TORRE,
+    MARCOS_TORRE,
+    NOMES_TITULO_TORRE,
+    alvoTorreValido,
+    custoDaTorre,
+    nivelDoAndar,
+    rotacaoDoDia,
+    proximaViradaTorre,
+    torrePedeConfirmacao,
+    getTowerRotationSummary,
+    normalizeTowerInfo,
+    computeTowerElapsedMs,
+    suggestSafeTowerTarget,
+    evaluateAutoTowerEntry,
+} from './tower-engine.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..', '..');
@@ -243,6 +260,11 @@ const EDITABLE_CONFIG_KEYS = new Set([
     'topCatchPreferEasyStage',
     'autoSafariSmart',
     'autoRaidTeam',
+    'autoTowerEnabled',
+    'autoTowerTarget',
+    'autoTowerTeamSwap',
+    'autoTowerReserveTokens',
+    'autoTowerAvoidNearReset',
     'ensureNativeAutoHeal',
     'targetHuntSlug',
     'huntGuideMode',
@@ -484,6 +506,13 @@ function buildConfig(prefs = {}, saved = {}, overrides = {}, isolatedAccount = f
         topCatchPreferEasyStage: p.topCatchPreferEasyStage ?? true,
         autoSafariSmart: Boolean(p.autoSafariSmart ?? false),
         autoRaidTeam: Boolean(p.autoRaidTeam ?? false),
+        autoTowerEnabled: Boolean(p.autoTowerEnabled ?? false),
+        autoTowerTarget: p.autoTowerTarget === 'auto'
+            ? 'auto'
+            : (alvoTorreValido(Number(p.autoTowerTarget)) ? Number(p.autoTowerTarget) : 'auto'),
+        autoTowerTeamSwap: p.autoTowerTeamSwap ?? true,
+        autoTowerReserveTokens: Math.max(0, Math.min(999, Math.floor(Number(p.autoTowerReserveTokens) || 0))),
+        autoTowerAvoidNearReset: p.autoTowerAvoidNearReset ?? true,
         targetHuntSlug: null,
         huntGuideMode: 'off',
         huntGuideMetric: 'xp',
@@ -651,6 +680,20 @@ function normalizeConfigPatch(current, patch = {}) {
     if (patch.topCatchPreferEasyStage !== undefined) next.topCatchPreferEasyStage = Boolean(patch.topCatchPreferEasyStage);
     if (patch.autoSafariSmart !== undefined) next.autoSafariSmart = Boolean(patch.autoSafariSmart);
     if (patch.autoRaidTeam !== undefined) next.autoRaidTeam = Boolean(patch.autoRaidTeam);
+    if (patch.autoTowerEnabled !== undefined) next.autoTowerEnabled = Boolean(patch.autoTowerEnabled);
+    if (patch.autoTowerTarget !== undefined) {
+        if (patch.autoTowerTarget === 'auto' || patch.autoTowerTarget === '' || patch.autoTowerTarget == null) {
+            next.autoTowerTarget = 'auto';
+        } else {
+            const parsedTarget = Number(patch.autoTowerTarget);
+            if (alvoTorreValido(parsedTarget)) next.autoTowerTarget = parsedTarget;
+        }
+    }
+    if (patch.autoTowerTeamSwap !== undefined) next.autoTowerTeamSwap = Boolean(patch.autoTowerTeamSwap);
+    if (patch.autoTowerReserveTokens !== undefined && Number.isFinite(Number(patch.autoTowerReserveTokens))) {
+        next.autoTowerReserveTokens = Math.max(0, Math.min(999, Math.floor(Number(patch.autoTowerReserveTokens))));
+    }
+    if (patch.autoTowerAvoidNearReset !== undefined) next.autoTowerAvoidNearReset = Boolean(patch.autoTowerAvoidNearReset);
     if (patch.ensureNativeAutoHeal !== undefined) next.ensureNativeAutoHeal = Boolean(patch.ensureNativeAutoHeal);
     if (patch.targetHuntSlug !== undefined) {
         next.targetHuntSlug = typeof patch.targetHuntSlug === 'string' && patch.targetHuntSlug.trim()
@@ -3517,7 +3560,7 @@ export function createHeadlessController(options = {}) {
     };
     const hasLiveMobInField = () => field.getMobs().some((mob) => !mob.morto && Number(mob.hp ?? 0) > 0);
     const getCombatLockMs = (state = merger.getState()) => {
-        if (!state || state.noCentro || (!state.huntSlug && !state.safari?.dentro) || state.casa?.dentro || state.boss?.arena) {
+        if (!state || state.noCentro || (!state.huntSlug && !state.safari?.dentro) || state.casa?.dentro || state.boss?.arena || state.torre) {
             return 0;
         }
         if (!economyActive && fieldInitialized && (!hasLiveMobInField() || combateOndaSeq < ondaSeq)) {
@@ -3528,7 +3571,7 @@ export function createHeadlessController(options = {}) {
     const getHuntSwapLockMs = () => Math.max(0, Math.round(trocaHuntLivreEm - getSyncedNowMs()));
     const rearmCombatLock = () => {
         const st = merger.getState();
-        if (!st?.huntSlug || st.noCentro) return;
+        if (!st?.huntSlug || st.noCentro || st.torre) return;
         combateOndaSeq = ondaSeq;
         centroLivreEm = Math.max(centroLivreEm, getSyncedNowMs() + 3000);
     };
@@ -3543,7 +3586,8 @@ export function createHeadlessController(options = {}) {
             (mergedState?.huntSlug || mergedState?.safari?.dentro) &&
             !mergedState?.noCentro &&
             !mergedState?.casa?.dentro &&
-            !mergedState?.boss?.arena
+            !mergedState?.boss?.arena &&
+            !mergedState?.torre
         );
         if (inHunt) {
             if (rawEstado?.ondaSeq != null) ondaSeq = Number(rawEstado.ondaSeq) || 0;
@@ -3686,6 +3730,12 @@ export function createHeadlessController(options = {}) {
     let prevGymPodiumCount = 0;
     let prevGymBuffPct = 0;
     let gymLastLostAt = 0;
+    let towerLigada = false;
+    let towerInfo = null;
+    let towerRanking = null;
+    let towerSession = { active: false, startedAt: 0, bossesDefeated: 0, drops: [], lastSummary: null };
+    let lastTowerInfoReqAt = 0;
+    let lastTowerRankReqAt = 0;
 
     const recordCapturedRoll = (pk) => {
         if (!pk || typeof pk !== 'object') return;
@@ -4114,6 +4164,30 @@ export function createHeadlessController(options = {}) {
         return new Set(topCatchState.keys);
     };
 
+    const requestTowerSync = ({ force = false, includeRanking = false } = {}) => {
+        const isOnline = status === 'connected' || status === 'bridge';
+        if (!isOnline || config.economyPingOnly) return false;
+        const now = nowFn();
+        let sent = false;
+        const infoMinGap = force ? 1_000 : 15_000;
+        if (now - lastTowerInfoReqAt >= infoMinGap) {
+            if (sendFrame({ t: 'torre.info' })) {
+                lastTowerInfoReqAt = now;
+                sent = true;
+            }
+        }
+        if (includeRanking) {
+            const rankMinGap = force ? 2_000 : 30_000;
+            if (now - lastTowerRankReqAt >= rankMinGap) {
+                if (sendFrame({ t: 'ranking.pedir', aba: 'torre' })) {
+                    lastTowerRankReqAt = now;
+                    sent = true;
+                }
+            }
+        }
+        return sent;
+    };
+
     const resetCollectionState = () => {
         optimisticPokedexKeys.clear();
         topCatchState = createTopCatchState();
@@ -4134,6 +4208,13 @@ export function createHeadlessController(options = {}) {
         prevGymPodiumCount = 0;
         prevGymBuffPct = 0;
         gymLastLostAt = 0;
+        towerLigada = false;
+        towerInfo = null;
+        towerRanking = null;
+        towerSession = { active: false, startedAt: 0, bossesDefeated: 0, drops: [], lastSummary: null };
+        lastTowerInfoReqAt = 0;
+        lastTowerRankReqAt = 0;
+        tracker.towerPendingEntry = null;
     };
 
     const getDesiredMissingKeysForTick = (state) => {
@@ -4162,6 +4243,7 @@ export function createHeadlessController(options = {}) {
         const isOnline = status === 'connected' || status === 'bridge';
         if (!isOnline || !slug) return false;
         const state = merger.getState();
+        if (state?.torre || tracker.towerPendingEntry) return false;
         if (state?.huntSlug === slug) return false;
         if (pendingHuntSlug === slug) return false;
         const waitMs = Math.max(getCombatLockMs(state), getHuntSwapLockMs());
@@ -4261,6 +4343,8 @@ export function createHeadlessController(options = {}) {
                 targetSlug &&
                 targetSlug !== state.huntSlug &&
                 state.noCentro !== true &&
+                !state.torre &&
+                !tracker.towerPendingEntry &&
                 !(Number(state.mistico?.prazo || 0) > nowFn())
             ) {
                 queueObjectiveHuntSwap(targetSlug, 'Montar Time PvP');
@@ -4378,6 +4462,8 @@ export function createHeadlessController(options = {}) {
             decision.targetSlug &&
             decision.targetSlug !== state.huntSlug &&
             state.noCentro !== true &&
+            !state.torre &&
+            !tracker.towerPendingEntry &&
             !(Number(state.mistico?.prazo || 0) > nowFn())
         ) {
             queueObjectiveHuntSwap(decision.targetSlug, `${modeLabel} (${focusLabel})`);
@@ -4484,7 +4570,8 @@ export function createHeadlessController(options = {}) {
             if (mode === 'auto' && sameHunt) huntGuideTarget = best.slug;
             const huntKnown = catalog.huntsList.length === 0 || catalog.huntsList.some((hunt) => hunt.slug === best.slug);
             if (mode !== 'auto' || sameHunt || best.unsafe || !confirmed || !state.huntSlug ||
-                state.noCentro === true || Number(state.mistico?.prazo || 0) > nowFn() ||
+                state.noCentro === true || Boolean(state.torre) || Boolean(tracker.towerPendingEntry) ||
+                Number(state.mistico?.prazo || 0) > nowFn() ||
                 getCombatLockMs(state) > 0 || getHuntSwapLockMs() > 0 || hasFieldCatchPriority(state) ||
                 !huntKnown ||
                 (huntGuideSwapAt !== null && nowFn() - huntGuideSwapAt < 30_000)) return;
@@ -4544,6 +4631,10 @@ export function createHeadlessController(options = {}) {
                 pushLog('catch', `Arena Mistica: lancando bola #${a.ballId}`);
             } else if (a?.t === 'prey.escolher') {
                 pushLog('prey', `Auto-Prey escolhido: especie #${a.pk}`);
+            } else if (a?.t === 'torre.entrar') {
+                pushLog('ok', `Torre Eterna: entrando rumo ao Andar ${a.alvo}...`);
+            } else if (a?.t === 'torre.sair') {
+                pushLog('warn', 'Torre Eterna: solicitando saida da subida.');
             }
         }
         return sentCount;
@@ -4589,8 +4680,21 @@ export function createHeadlessController(options = {}) {
             evolutionReadyList,
             bossRotation,
             liveBuffs,
+            towerInfo,
         });
         sendActions(actions);
+        if (towerLigada && !towerInfo && nowFn() - lastTowerInfoReqAt >= 15_000) {
+            requestTowerSync();
+        }
+        const towerActions = evaluateAutoTowerEntry(state, {
+            towerInfo,
+            config,
+            tracker,
+            nowMs: syncedNow,
+            combatLockMs: getCombatLockMs(state),
+            hasCatchPriority: hasFieldCatchPriority(state),
+        });
+        if (towerActions.length > 0) sendActions(towerActions);
         if (config.autoRaidTeam === true && state) {
             const brtNow = new Date(Number(syncedNow) - 3 * 3600_000);
             const raidEnrolled = Boolean((eventStatus.raid || state?.raid)?.inscrito);
@@ -4896,6 +5000,49 @@ export function createHeadlessController(options = {}) {
                 const spName = e.nome || (spId != null ? catalog.pokemonNames?.[spId] : '') || (spId != null ? `#${spId}` : 'Especie');
                 const degrau = e.degrau ?? e.abates ?? e.marco ?? '';
                 pushLog('reward', `Bestiario: ${spName} atingiu degrau${degrau ? ` ${degrau}` : ''}!`);
+            } else if (kind === 'torreEntrou') {
+                if (!e.retomada) {
+                    towerSession = { active: true, startedAt: ts, bossesDefeated: 0, drops: [], lastSummary: towerSession.lastSummary };
+                } else {
+                    towerSession.active = true;
+                }
+                tracker.towerPendingEntry = null;
+                pushLog('ok', `Torre Eterna: ${e.retomada ? 'retomada no' : 'subida iniciada no'} Andar ${Number(e.andar || 1)} (alvo ${Number(e.alvo || 10)}).`);
+            } else if (kind === 'torreLimpo') {
+                pushLog('info', `Torre Eterna: Andar ${Number(e.andar || 1)} limpo.`);
+            } else if (kind === 'torreAndar') {
+                pushLog('info', `Torre Eterna: Andar ${Number(e.andar || 1)} (Nv ${Number(e.nivel || 0)}).`);
+            } else if (kind === 'torreChefe') {
+                towerSession.bossesDefeated += 1;
+                const bossName = (e.pokeId != null ? catalog.pokemonNames?.[e.pokeId] : '') || e.nome || `#${e.pokeId ?? '?'}`;
+                const dropLabels = [];
+                for (const d of Array.isArray(e.drops) ? e.drops : []) {
+                    const itemId = d?.itemId != null ? Number(d.itemId) : null;
+                    const itemName = (itemId != null ? catalog.itemNames?.[itemId] : '') || d?.nome || d?.name || (itemId != null ? `Item #${itemId}` : 'Item');
+                    const qtd = Math.max(1, Math.floor(Number(d?.qtd) || 1));
+                    dropLabels.push(`${itemName} x${qtd}`);
+                    const prev = towerSession.drops.find((x) => (itemId != null && x.itemId === itemId) || x.nome === itemName);
+                    if (prev) prev.qtd += qtd;
+                    else towerSession.drops.push({ itemId, nome: itemName, qtd });
+                }
+                pushLog('reward', `Torre Eterna: chefe ${bossName} derrotado (${dropLabels.length ? dropLabels.join(', ') : 'sem drops raros'}).`);
+            } else if (kind === 'torreFim') {
+                towerSession.active = false;
+                const motivo = String(e.motivo || 'erro');
+                const andarMax = Number(e.andarMax || 1);
+                towerSession.lastSummary = {
+                    at: ts,
+                    motivo,
+                    andarMax,
+                    chefes: Number(e.resumo?.chefes ?? towerSession.bossesDefeated),
+                    abates: Number(e.resumo?.abates || 0),
+                    capturas: Number(e.resumo?.capturas || 0),
+                    tempoMs: Number(e.resumo?.tempoMs || 0),
+                    drops: towerSession.drops.map((d) => ({ ...d })),
+                };
+                const okMotivo = motivo === 'alvo' || motivo === 'topo';
+                pushLog(okMotivo ? 'ok' : 'warn', `Torre Eterna finalizada (${motivo}) no Andar ${andarMax}.`);
+                requestTowerSync({ force: true, includeRanking: true });
             }
         }
         scanShinyField(ts);
@@ -4907,7 +5054,8 @@ export function createHeadlessController(options = {}) {
             stNow?.huntSlug &&
             !stNow.noCentro &&
             !stNow.casa?.dentro &&
-            !stNow.boss?.arena
+            !stNow.boss?.arena &&
+            !stNow.torre
         );
         const hadWildKill = eventos.some((ev) => {
             if (!ev || typeof ev !== 'object') return false;
@@ -5199,6 +5347,26 @@ export function createHeadlessController(options = {}) {
             return;
         }
 
+        if (m.t === 'torre') {
+            const parsed = normalizeTowerInfo(m.info, getSyncedNowMs());
+            if (parsed) {
+                towerInfo = parsed;
+                towerLigada = parsed.ligada === true;
+            }
+            return;
+        }
+
+        if (m.t === 'ranking' && m.aba === 'torre') {
+            const linhas = Array.isArray(m.linhas) ? m.linhas.slice(0, 20) : [];
+            towerRanking = {
+                semana: typeof m.semana === 'string' ? m.semana : null,
+                eu: m.eu && typeof m.eu === 'object' ? m.eu : null,
+                linhas,
+                updatedAt: nowFn(),
+            };
+            return;
+        }
+
         if (m.t === 'votoCreditado') {
             const qtd = Number(m.qtd || 1);
             pushLog('reward', `+${qtd} diamante${qtd === 1 ? '' : 's'} creditado${qtd === 1 ? '' : 's'} pelo voto no IdleHub.io!`);
@@ -5240,6 +5408,7 @@ export function createHeadlessController(options = {}) {
             ingestWelcomeCatalog(m, catalog);
             if (m.estado) merger.merge(m.estado);
             const state = merger.getState();
+            towerLigada = Boolean(m.torre?.ligada || state?.torre || towerLigada);
             if (m.diaSazonal || state?.diaSazonal) {
                 const ds = m.diaSazonal ?? state?.diaSazonal;
                 if (ds && typeof ds === 'object') {
@@ -5267,9 +5436,12 @@ export function createHeadlessController(options = {}) {
                     : `Conectado ao servidor como ${nickTxt}${huntTxt}.`);
             }
 
-            if (!isBridge && config.farmObjective === 'off' && config.targetHuntSlug && state?.huntSlug !== config.targetHuntSlug) {
+            if (!isBridge && config.farmObjective === 'off' && config.targetHuntSlug && state?.huntSlug !== config.targetHuntSlug && !state?.torre) {
                 pushLog('info', `Selecionando hunt configurada: ${config.targetHuntSlug}`);
                 sendFrame({ t: 'hunt.select', slug: config.targetHuntSlug });
+            }
+            if (towerLigada || state?.torre) {
+                requestTowerSync({ force: true, includeRanking: true });
             }
             scheduleSniperTimer();
             scheduleAdvisor();
@@ -5318,6 +5490,7 @@ export function createHeadlessController(options = {}) {
             liveBridge.ingestWsMessage(m);
             if (m.estado) merger.merge(m.estado);
             const state = merger.getState();
+            towerLigada = Boolean(m.torre?.ligada || state?.torre || towerLigada);
             if (state?.diaSazonal) {
                 const ds = state.diaSazonal;
                 if (ds && typeof ds === 'object') {
@@ -6361,6 +6534,10 @@ export function createHeadlessController(options = {}) {
             return false;
         }
         const state = merger.getState();
+        if (state?.torre) {
+            pushLog('warn', 'Torre Eterna ativa: use Sair da Torre antes de ir ao Centro.');
+            return false;
+        }
         if (state?.noCentro) {
             if (sendFrame({ t: 'centro.curar' })) {
                 pushLog('ok', 'Equipe curada no Centro Médico.');
@@ -6393,6 +6570,10 @@ export function createHeadlessController(options = {}) {
         const isOnline = status === 'connected' || status === 'bridge';
         if (isOnline) {
             const state = merger.getState();
+            if (state?.torre) {
+                pushLog('warn', 'Torre Eterna ativa: saia da Torre antes de trocar de hunt.');
+                return false;
+            }
             const waitMs = Math.max(getCombatLockMs(state), getHuntSwapLockMs());
             if (waitMs > 0) {
                 pendingHuntSlug = cleanSlug;
@@ -6900,6 +7081,67 @@ export function createHeadlessController(options = {}) {
         if (name === 'safari-enter') {
             const tickets = Math.max(1, Math.min(24, Math.floor(Number(payload?.tickets) || 6)));
             return sendFrame({ t: 'safari.entrar', tickets });
+        }
+        if (name === 'tower-info' || name === 'tower-ranking') {
+            return requestTowerSync({ force: true, includeRanking: true });
+        }
+        if (name === 'tower-enter') {
+            if (state?.torre) {
+                pushLog('warn', 'Voce ja esta dentro da Torre Eterna.');
+                return false;
+            }
+            if (towerInfo && !towerInfo.ligada) {
+                pushLog('warn', 'A Torre Eterna esta fechada no momento.');
+                return false;
+            }
+            if (towerInfo?.usadaHoje && !towerInfo?.ativa) {
+                pushLog('warn', 'Entrada diaria da Torre Eterna ja utilizada hoje (renova as 18h BRT).');
+                return false;
+            }
+            const tokensAvail = Math.max(0, Math.floor(Number(state?.items?.[TORRE_TOKEN_ID] ?? towerInfo?.tokens ?? 0)));
+            const alvo = payload?.alvo === 'auto' || payload?.alvo == null
+                ? suggestSafeTowerTarget(state, tokensAvail)
+                : Number(payload.alvo);
+            if (!alvoTorreValido(alvo)) {
+                pushLog('warn', 'Alvo da Torre invalido.');
+                return false;
+            }
+            const custo = custoDaTorre(alvo);
+            if (custo == null || tokensAvail < custo) {
+                pushLog('warn', `Boss Tokens insuficientes para Andar ${alvo} (precisa ${custo ?? '?'}, tem ${tokensAvail}).`);
+                return false;
+            }
+            if (state?.noCentro === true) {
+                if (sendFrame({ t: 'torre.entrar', alvo })) {
+                    pushLog('ok', `Torre Eterna: entrando rumo ao Andar ${alvo} (${custo} Boss Tokens).`);
+                    return true;
+                }
+                return false;
+            }
+            const nowMs = getSyncedNowMs();
+            tracker.towerPendingEntry = { target: alvo, manual: true, requestedAt: nowMs };
+            if (getCombatLockMs(state) === 0 && !hasFieldCatchPriority(state)) {
+                tracker.lastTowerCenterAt = nowMs;
+                if (sendFrame({ t: 'centro.ir' })) {
+                    pushLog('info', `Torre Eterna: indo ao Centro Pokemon para entrar no Andar ${alvo}...`);
+                    return true;
+                }
+            }
+            pushLog('info', `Torre Eterna: entrada no Andar ${alvo} agendada para assim que sair de combate.`);
+            return true;
+        }
+        if (name === 'tower-leave') {
+            const hadPending = Boolean(tracker.towerPendingEntry);
+            tracker.towerPendingEntry = null;
+            if (!state?.torre) {
+                if (hadPending) pushLog('info', 'Entrada agendada na Torre Eterna cancelada.');
+                return hadPending;
+            }
+            if (sendFrame({ t: 'torre.sair' })) {
+                pushLog('warn', 'Torre Eterna: saindo da subida atual.');
+                return true;
+            }
+            return false;
         }
         if (name === 'gym-info') {
             return sendFrame({ t: 'ginasio.info' });
@@ -7801,6 +8043,45 @@ export function createHeadlessController(options = {}) {
                 multShiny: MULT_SHINY_TUDO_NO_SAFARI,
                 activeUntil: safariActiveUntil,
             },
+            tower: (() => {
+                const towerTokens = Math.max(0, Math.floor(Number(state?.items?.[TORRE_TOKEN_ID] ?? towerInfo?.tokens ?? 0)));
+                const rotToday = towerInfo?.rotacao ?? rotacaoDoDia(serverNowSnap) ?? 1;
+                const rotTomorrow = towerInfo?.rotacaoAmanha ?? rotacaoDoDia(proximaViradaTorre(serverNowSnap)) ?? ((rotToday % 6) + 1);
+                return {
+                    enabled: Boolean(towerLigada || towerInfo?.ligada || state?.torre),
+                    inTower: Boolean(state?.torre),
+                    active: Boolean(state?.torre || towerInfo?.ativa),
+                    usedToday: Boolean(towerInfo?.usadaHoje),
+                    floor: state?.torre ? Number(state.torre.andar || 1) : (towerInfo?.hoje?.andar || 0),
+                    target: state?.torre ? Number(state.torre.alvo || 0) : (towerInfo?.hoje?.alvo || 0),
+                    remaining: state?.torre ? Number(state.torre.restam ?? 0) : 0,
+                    floorLevel: state?.torre ? (nivelDoAndar(Number(state.torre.andar)) || 0) : 0,
+                    elapsedMs: state?.torre ? computeTowerElapsedMs(state.torre, serverNowSnap) : 0,
+                    tokens: towerTokens,
+                    nextResetAt: towerInfo?.proximaVirada || proximaViradaTorre(serverNowSnap),
+                    nearReset: torrePedeConfirmacao(serverNowSnap),
+                    rotationToday: getTowerRotationSummary(rotToday),
+                    rotationTomorrow: getTowerRotationSummary(rotTomorrow),
+                    suggestedTarget: suggestSafeTowerTarget(state, towerTokens),
+                    targets: CUSTOS_TORRE,
+                    today: towerInfo?.hoje || null,
+                    weeklyRecord: towerInfo?.recordeSemana || null,
+                    milestones: (towerInfo?.marcos || []).map((a) => ({
+                        andar: a,
+                        titulo: MARCOS_TORRE[a]?.titulo || '',
+                        nome: NOMES_TITULO_TORRE[MARCOS_TORRE[a]?.titulo] || `Andar ${a}`,
+                    })),
+                    ranking: towerRanking,
+                    session: {
+                        bossesDefeated: towerSession.bossesDefeated,
+                        drops: towerSession.drops,
+                        lastSummary: towerSession.lastSummary,
+                    },
+                    pendingEntry: tracker.towerPendingEntry
+                        ? { target: tracker.towerPendingEntry.target, manual: Boolean(tracker.towerPendingEntry.manual) }
+                        : null,
+                };
+            })(),
             gyms: {
                 podiums: Array.isArray(gymPodiums) ? gymPodiums : [],
                 activeBuffPct: gymBuffPct,
@@ -7941,17 +8222,20 @@ export function createHeadlessController(options = {}) {
                 gold: Number(state?.gold || 0),
                 diamonds: Number(state?.diamonds || 0),
                 huntSlug: currentSlug,
-                huntName: currentSlug ? (catalog.huntNames?.[currentSlug] || currentSlug) : '-',
-                huntArea: currentHuntInfo?.area || '',
+                huntName: state?.torre
+                    ? `Torre · Andar ${Number(state.torre.andar || 1)}/${Number(state.torre.alvo || 10)}`
+                    : (currentSlug ? (catalog.huntNames?.[currentSlug] || currentSlug) : '-'),
+                huntArea: state?.torre ? 'torre' : (currentHuntInfo?.area || ''),
                 huntFocus: huntFocusInfo.focus,
                 huntFocusLabel: huntFocusInfo.label,
+                inTower: Boolean(state?.torre),
                 noCentro: Boolean(state?.noCentro),
                 combatLockMs,
                 huntSwapLockMs,
                 centroLivreAt: combatLockMs > 0 ? now + combatLockMs : 0,
                 trocaHuntLivreAt: huntSwapLockMs > 0 ? now + huntSwapLockMs : 0,
-                canGoCenter: isOnlineSnap && (Boolean(state?.noCentro) || (Boolean(currentSlug) && combatLockMs === 0)),
-                canSwapHunt: isOnlineSnap && combatLockMs === 0 && huntSwapLockMs === 0,
+                canGoCenter: isOnlineSnap && !state?.torre && (Boolean(state?.noCentro) || (Boolean(currentSlug) && combatLockMs === 0)),
+                canSwapHunt: isOnlineSnap && !state?.torre && combatLockMs === 0 && huntSwapLockMs === 0,
                 pendingHuntSlug,
                 pendingHuntName: pendingHuntSlug ? (catalog.huntNames?.[pendingHuntSlug] || pendingHuntSlug) : null,
                 vip: Boolean(state?.loja?.vip),

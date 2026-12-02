@@ -512,12 +512,14 @@
               <h3>Eventos, Bosses &amp; PvP</h3>
               <div class="intel-tabs" id="eventsTabs" role="tablist" aria-label="Seções de eventos e meta">
                 <button type="button" class="intel-tab active" data-intel-tab="agenda" role="tab" aria-selected="true">Agenda</button>
+                <button type="button" class="intel-tab" data-intel-tab="tower" role="tab" aria-selected="false">Torre Eterna</button>
                 <button type="button" class="intel-tab" data-intel-tab="bosses" role="tab" aria-selected="false">Bosses</button>
                 <button type="button" class="intel-tab" data-intel-tab="safari" role="tab" aria-selected="false">Safari &amp; Místico</button>
                 <button type="button" class="intel-tab" data-intel-tab="gyms" role="tab" aria-selected="false">Ginásios</button>
                 <button type="button" class="intel-tab" data-intel-tab="pvp" role="tab" aria-selected="false">PvP Meta</button>
               </div>
               <div class="intel-pane" data-intel-pane="agenda" id="intelAgendaPane"></div>
+              <div class="intel-pane hidden" data-intel-pane="tower" id="intelTowerPane"></div>
               <div class="intel-pane hidden" data-intel-pane="bosses" id="intelBossesPane"></div>
               <div class="intel-pane hidden" data-intel-pane="safari" id="intelSafariPane"></div>
               <div class="intel-pane hidden" data-intel-pane="gyms" id="intelGymsPane"></div>
@@ -630,6 +632,22 @@
                   </select>
                 </div>
                 <label class="toggle-item"><input type="checkbox" id="cAutoSafariSmart" /> Auto-Safari inteligente (6x tickets com Lure + Twitch + Kick)</label>
+                <div class="toggle-item toggle-with-select">
+                  <label class="toggle-inline-chk"><input type="checkbox" id="cAutoTowerEnabled" /> <span>Auto-Torre Eterna diária (1x/dia, 18h BRT)</span></label>
+                  <select id="cAutoTowerTarget" aria-label="Alvo da Auto-Torre Eterna">
+                    <option value="auto">Alvo seguro (auto)</option>
+                    <option value="10">Andar 10 (1 token)</option>
+                    <option value="20">Andar 20 (2 tokens)</option>
+                    <option value="30">Andar 30 (3 tokens)</option>
+                    <option value="40">Andar 40 (4 tokens)</option>
+                    <option value="50">Andar 50 (5 tokens)</option>
+                    <option value="60">Andar 60 (6 tokens)</option>
+                    <option value="100">Torre inteira 100 (10 tokens)</option>
+                  </select>
+                </div>
+                <label class="toggle-item"><input type="checkbox" id="cAutoTowerTeamSwap" checked /> Reordenar equipe automaticamente na Torre (HP e matchup)</label>
+                <label class="toggle-item"><input type="checkbox" id="cAutoTowerAvoidNearReset" checked /> Evitar entrar na Torre faltando &lt; 30 min para virar 18h</label>
+                <label class="toggle-item with-sub"><span class="toggle-copy"><span>Reservar Boss Tokens mínimos para Raid</span></span><input type="number" id="cAutoTowerReserveTokens" min="0" max="999" value="0" style="width:72px;" aria-label="Reservar Boss Tokens mínimos" /></label>
                 <div class="cfg-group-title">Lives</div>
                 <label class="toggle-item"><input type="checkbox" id="cLives" /> Coletar recompensas de lives</label>
                 <label class="toggle-item with-sub"><input type="checkbox" id="cLiveStreak" /><span class="toggle-copy"><span>Contar a sequência de lives (Twitch)</span><span class="toggle-sub">Assiste os primeiros 15 min de cada live no player real da Twitch, invisível, em 160p e sem som</span></span></label>

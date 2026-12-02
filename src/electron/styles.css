@@ -5610,3 +5610,18 @@ body.is-popout .window-bar { display: none !important; }
   .mobile-pair-info { width: 100%; }
   .mobile-acc-grid { grid-template-columns: 1fr; }
 }
+.tower-status-bar { margin-bottom: 6px; flex-wrap: wrap; gap: 6px; }
+.tower-badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 600; background: var(--tile); border: 1px solid var(--border); }
+.tower-badge.active { color: #38bdf8; border-color: rgba(56, 189, 248, 0.45); }
+.tower-badge.ready { color: #10b981; border-color: rgba(16, 185, 129, 0.45); }
+.tower-badge.wait { color: #f59e0b; border-color: rgba(245, 158, 11, 0.45); }
+.tower-badge.used, .tower-badge.off { color: var(--muted); }
+.tower-targets { display: flex; flex-wrap: wrap; gap: 5px; }
+.tower-target-btn { display: inline-flex; align-items: center; gap: 4px; }
+.tower-target-btn.active { border-color: var(--accent, #38bdf8); background: rgba(56, 189, 248, 0.16); color: var(--text-strong); }
+.tower-target-btn.lack { opacity: 0.55; }
+.tower-boss-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 5px; margin-bottom: 8px; }
+.tower-boss-row { display: flex; flex-direction: column; gap: 2px; padding: 5px 8px; border-radius: var(--r-sm); background: var(--tile); border: 1px solid var(--border); font-size: var(--fs-xs); }
+.tower-boss-row small { color: var(--muted); }
+.tower-rank-list { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; border-radius: var(--r-sm); background: var(--tile); border: 1px solid var(--border); }
+.tower-rank-row { display: flex; justify-content: space-between; font-size: var(--fs-xs); }
