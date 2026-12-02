@@ -392,6 +392,29 @@ test('Aparência altera o tema do Hub e cor de destaque se aplica apenas à cont
     assert.equal(element('.acc-tab.active').dataset.acc, '1');
 });
 
+test('a faixa compacta de PvP aparece e some com a fila mesmo quando o PR fica igual', async (t) => {
+    const accounts = savedAccounts();
+    accounts[1].gameIntel = { pvpMeta: { rankIntel: { pr: 1759, inQueue: false }, monitor: { rankLabel: 'diamante', queued: false } } };
+    const { element, click, waitFor, snapshots } = await mountHub(t, accounts);
+    await click('#btnToggleEmbedded');
+    await click('[data-view="grid"]');
+    await click('#btnGridSummaryDensity');
+    const summary = element('#wv-summary-1');
+    assert.equal(summary.hidden, false);
+    assert.equal(summary.dataset.sumDensity, 'full');
+    assert.equal(summary.querySelector('.wv-sum-pvp'), null);
+
+    snapshots[1].gameIntel.pvpMeta.rankIntel.inQueue = true;
+    await waitFor(() => summary.querySelector('.wv-sum-pvp'), 'faixa exibida ao entrar na fila');
+    const strip = summary.querySelector('.wv-sum-pvp');
+    assert.match(strip.textContent, /diamante.*1\.759 PR.*Na fila/s);
+    assert.doesNotMatch(strip.textContent, /sem partidas/);
+    assert.equal(strip.querySelector('.pvp-row'), null);
+
+    snapshots[1].gameIntel.pvpMeta.rankIntel.inQueue = false;
+    await waitFor(() => !summary.querySelector('.wv-sum-pvp'), 'faixa removida ao sair da fila');
+});
+
 test('Visão geral e Grade mostram o mesmo resumo de hunt, Pokémon e objetivo para a conta', async (t) => {
     const fixture = savedAccounts();
     fixture[1].status = 'connected';

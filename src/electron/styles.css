@@ -5169,29 +5169,19 @@ button.btn.claim-btn.claim-ready {
 .wv-sum-buffs .pbuff i { height: 3px; }
 .wv-sum-buffs .pbuff small { font-size: 10px; line-height: 1.15; }
 
-/* PvP no resumo: PR, rank, fila e as 5 ultimas partidas */
+/* Faixa do PvP enquanto a conta está na fila. */
 .wv-sum-pvp {
-  display: flex; flex-direction: column; gap: 4px; padding: 6px 9px; border-radius: var(--r-md);
-  border: 1px solid color-mix(in srgb, var(--purple) 30%, var(--border)); border-top: 2px solid var(--purple);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--purple) 9%, var(--tile)) 0%, var(--tile) 100%);
+  display: flex; flex-wrap: wrap; align-items: center; align-self: start;
+  gap: 2px 6px; min-width: 0; padding: 3px 6px; border-radius: var(--r-md);
+  border: 1px solid color-mix(in srgb, var(--purple) 30%, var(--border));
+  background: var(--tile);
 }
-.wv-sum-pvp .pvp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .wv-sum-pvp .pvp-ttl { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); letter-spacing: 0.4px; }
 .wv-sum-pvp .pvp-ttl .ico { width: 12px; height: 12px; color: var(--purple); }
 .wv-sum-pvp .pvp-rank { font-size: var(--fs-sm); color: var(--text-strong); }
 .wv-sum-pvp .pvp-pr { font-size: var(--fs-sm); color: color-mix(in srgb, var(--purple) 55%, #ffffff); font-variant-numeric: tabular-nums; }
 .wv-sum-pvp .pvp-pill { margin-left: auto; font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: var(--r-pill); }
 .wv-sum-pvp .pvp-pill.on { color: color-mix(in srgb, var(--teal) 70%, #ffffff); background: color-mix(in srgb, var(--teal) 16%, transparent); border: 1px solid color-mix(in srgb, var(--teal) 36%, transparent); }
-.wv-sum-pvp .pvp-pill.stop { color: var(--err-text); background: color-mix(in srgb, var(--red) 16%, transparent); border: 1px solid color-mix(in srgb, var(--red) 40%, transparent); }
-.wv-sum-pvp .pvp-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.wv-sum-pvp .pvp-marks { display: inline-flex; gap: 4px; }
-.wv-sum-pvp .pvp-marks em { font-size: var(--fs-xs); color: var(--dim); font-style: normal; }
-.wv-sum-pvp .pvp-marks i {
-  display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px;
-  font-style: normal; font-size: 11px; font-weight: 800;
-}
-.wv-sum-pvp .pvp-marks i.w { color: var(--green-hi); background: color-mix(in srgb, var(--green-hi) 16%, transparent); border: 1px solid color-mix(in srgb, var(--green-hi) 45%, transparent); }
-.wv-sum-pvp .pvp-marks i.l { color: var(--err-text); background: color-mix(in srgb, var(--red) 16%, transparent); border: 1px solid color-mix(in srgb, var(--red) 45%, transparent); }
 .wv-sum-pvp .pvp-score { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* Embaixo, visão completa: linhas com a altura do conteúdo (o resumo rola em vez de sobrepor)
@@ -5253,14 +5243,16 @@ button.btn.claim-btn.claim-ready {
 
 /* Embaixo: Pokémon na coluna da esquerda, ocupando a altura toda; cards, buffs e chips à direita. */
 @container wvslot (min-width: 480px) {
+  .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] { --sum-drops-row: 5; }
+  .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"]:has(> .wv-sum-pvp) { --sum-drops-row: 6; }
   .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-poke { grid-column: 1; grid-row: 2 / span 3; align-self: stretch; }
   .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-hero { grid-column: 2 / -1; grid-row: 2; }
   .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-buffs { grid-column: 2 / -1; grid-row: 3; align-self: start; }
   .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-chips { grid-column: 2 / -1; grid-row: 4; }
   .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-pvp { grid-column: 1 / -1; grid-row: 5; }
-  .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-drops { grid-column: 1 / -1; grid-row: 6; white-space: normal; }
-  .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-events { grid-column: 1 / -1; grid-row: 8; }
-  .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-sec { grid-row: 7; }
+  .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-drops { grid-column: 1 / -1; grid-row: var(--sum-drops-row); white-space: normal; }
+  .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-events { grid-column: 1 / -1; grid-row: calc(var(--sum-drops-row) + 2); }
+  .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-sec { grid-row: calc(var(--sum-drops-row) + 1); }
 }
 
 /* Sprite do Pokémon solto, sem o quadrado em volta: só o desenho com um brilho suave na cor da conta. */
@@ -5457,11 +5449,6 @@ body.is-popout .window-bar { display: none !important; }
 }
 .wv-sum-chips .chip dt .ico { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--cc) 70%, transparent)); }
 .wv-sum-chips .chip dd { text-shadow: 0 0 12px color-mix(in srgb, var(--cc) 45%, transparent); }
-.wv-sum-pvp {
-  box-shadow: 0 0 16px -5px color-mix(in srgb, var(--purple) 75%, transparent), inset 0 1px 0 color-mix(in srgb, var(--purple) 24%, transparent);
-  transition: box-shadow 0.18s ease;
-}
-.wv-sum-pvp:hover { box-shadow: 0 0 20px -3px color-mix(in srgb, var(--purple) 90%, transparent), inset 0 1px 0 color-mix(in srgb, var(--purple) 30%, transparent); }
 .wv-sum-pvp .pvp-ttl .ico { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--purple) 80%, transparent)); }
 .wv-sum-pvp .pvp-rank {
   padding: 1px 8px; border-radius: var(--r-pill); font-weight: 800;
@@ -5470,8 +5457,6 @@ body.is-popout .window-bar { display: none !important; }
   border: 1px solid color-mix(in srgb, var(--accent-hi) 45%, transparent);
   box-shadow: 0 0 10px -3px color-mix(in srgb, var(--accent-hi) 80%, transparent);
 }
-.wv-sum-pvp .pvp-marks i.w { box-shadow: 0 0 8px -3px var(--green-hi); }
-.wv-sum-pvp .pvp-marks i.l { box-shadow: 0 0 8px -3px var(--red); }
 
 /* Resumo embaixo numa tela baixa e larga: o Pokémon e os 4 números numa faixa só, para o jogo ficar com a altura */
 @container wvslot (min-width: 640px) and (max-width: 799px) and (max-height: 519px) {

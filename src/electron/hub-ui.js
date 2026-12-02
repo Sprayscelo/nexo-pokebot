@@ -2363,6 +2363,10 @@
             const curDock = box.closest('.wv-slot')?.dataset?.summaryDock || 'right';
             const density = box.dataset.sumDensity === 'full' ? 'full' : 'compact';
             const hd = density === 'full' ? heroData(acc) : null;
+            const pvpm = s.gameIntel?.pvpMeta;
+            const pvpMon = pvpm?.monitor;
+            const pvpQueued = Boolean(pvpMon?.queued || pvpm?.rankIntel?.inQueue);
+            const showPvp = density === 'full' && pvpQueued;
 
             const sig = [
                 acc, curDock, density,
@@ -2375,7 +2379,8 @@
                 density === 'full' ? Math.floor(Date.now() / 30_000) : 0,
                 density === 'full' ? buffs : '',
                 hd ? hd.sig : '',
-                density === 'full' ? [s.gameIntel?.pvpMeta?.rankIntel?.pr, s.gameIntel?.pvpMeta?.monitor?.rankLabel, s.gameIntel?.pvpMeta?.monitor?.games, (s.gameIntel?.pvpMeta?.monitor?.recent || []).join(''), s.gameIntel?.pvpMeta?.monitor?.queued, Boolean(s.gameIntel?.pvpMeta?.monitor?.halted), s.gameIntel?.pvpMeta?.monitor?.netPr].join(':') : '',
+                showPvp,
+                showPvp ? [pvpm?.rankIntel?.pr, pvpMon?.rankLabel, pvpMon?.games, pvpMon?.wins, pvpMon?.losses, pvpMon?.netPr, (pvpMon?.recent || []).join('')].join(':') : '',
             ].join('|');
             // O tempo ativo muda todo segundo: fica fora da assinatura e é trocado só no próprio
             // texto, em vez de redesenhar o resumo inteiro (4 telas x 1 vez por segundo).
@@ -2456,25 +2461,16 @@
               <div class="chip amber"><dt>${IC('clock')}Ativo</dt><dd data-sum-uptime>${uptimeTxt}</dd><small>nesta sessão</small></div>
             </dl>`;
 
-            // PvP: PR, rank (quando o jogo informa), fila e as 5 ultimas partidas (V verde, X vermelho).
-            const pvpm = s.gameIntel?.pvpMeta || null;
-            const pvpMon = pvpm?.monitor || null;
-            const pvpPr = Number(pvpm?.rankIntel?.pr || 0);
-            const pvpGames = Number(pvpMon?.games || 0);
-            const pvpQueued = Boolean(pvpMon?.queued || pvpm?.rankIntel?.inQueue);
-            const pvpRecent = Array.isArray(pvpMon?.recent) ? pvpMon.recent : [];
             let pvpHtml = '';
-            if (density === 'full' && (pvpPr > 0 || pvpGames > 0 || pvpQueued)) {
-                const marks = pvpRecent.length
-                    ? pvpRecent.map((w) => `<i class="${w ? 'w' : 'l'}" title="${w ? 'Vitória' : 'Derrota'}">${w ? 'V' : 'X'}</i>`).join('')
-                    : '<em>sem partidas na sessão</em>';
+            if (showPvp) {
+                const pvpPr = Number(pvpm?.rankIntel?.pr || 0);
+                const recent = (pvpMon?.recent || []).map((win) => win ? 'Vitória' : 'Derrota').join(', ');
                 const net = Number(pvpMon?.netPr || 0);
-                const netTxt = pvpGames > 0 ? `${net >= 0 ? '+' : ''}${Math.round(net)} PR` : '';
-                const pvpState = pvpMon?.halted ? '<span class="pvp-pill stop" title="O monitor parou a fila">Fila parada</span>'
-                    : pvpQueued ? '<span class="pvp-pill on">Na fila</span>' : '';
+                const score = pvpMon?.games > 0
+                    ? `<span class="pvp-score" title="${recent ? `Últimas partidas: ${recent}. ` : ''}Saldo: ${net >= 0 ? '+' : ''}${Math.round(net)} PR">${fmtNum(pvpMon.wins)}V ${fmtNum(pvpMon.losses)}D</span>`
+                    : '';
                 pvpHtml = `<div class="wv-sum-pvp">
-                  <div class="pvp-head"><span class="pvp-ttl">${IC('swords')}PvP</span>${pvpMon?.rankLabel ? `<b class="pvp-rank">${escapeHtml(pvpMon.rankLabel)}</b>` : ''}${pvpPr > 0 ? `<b class="pvp-pr">${fmtNum(pvpPr)} PR</b>` : ''}${pvpState}</div>
-                  <div class="pvp-row"><span class="pvp-marks" title="Últimas 5 partidas (a mais recente à direita)">${marks}</span><span class="pvp-score">${pvpGames > 0 ? `${fmtNum(pvpMon.wins)}V ${fmtNum(pvpMon.losses)}D` : ''}${netTxt ? ` · ${netTxt}` : ''}</span></div>
+                  <span class="pvp-ttl">${IC('swords')}PvP</span>${pvpMon?.rankLabel ? `<b class="pvp-rank">${escapeHtml(pvpMon.rankLabel)}</b>` : ''}${pvpPr > 0 ? `<b class="pvp-pr">${fmtNum(pvpPr)} PR</b>` : ''}${score}<span class="pvp-pill on">Na fila</span>
                 </div>`;
             }
 
