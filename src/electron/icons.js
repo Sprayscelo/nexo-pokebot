@@ -3,7 +3,7 @@
 // e injeta um único conjunto de ícones SVG (traço 2px, grade 24x24).
 (function () {
     const root = document.documentElement;
-    const THEMES = ['marinho', 'grafite', 'oled', 'contraste', 'indigo', 'floresta'];
+    const THEMES = ['marinho', 'grafite', 'oled', 'contraste', 'indigo', 'floresta', 'cobre'];
     const ACCENTS = ['azul', 'ciano', 'violeta', 'rosa', 'esmeralda', 'laranja'];
     const read = (k, fallback) => {
         try { return localStorage.getItem(k) || fallback; } catch { return fallback; }

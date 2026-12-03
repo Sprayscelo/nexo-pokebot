@@ -2,7 +2,7 @@
   /* lista nativa do select, barras de rolagem e campos seguem o tema escuro */
   color-scheme: dark;
   /* superfícies (mudam por tema) */
-  --bg: #080d17;
+  --bg: #0c1420;
   --bg-deep: #050811;
   --bg-elev: #0f172a;
   --card: #131c31;
@@ -60,6 +60,7 @@
   --shadow-2: 0 6px 18px color-mix(in srgb, var(--shadow) 45%, transparent);
   --shadow-3: 0 18px 48px color-mix(in srgb, var(--shadow) 60%, transparent);
   --font: 'Segoe UI Variable Text', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Bahnschrift', 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
   /* escala de texto: 11 é o piso de leitura; nada abaixo disso */
   --fs-xs: 11px;
   --fs-sm: 12px;
@@ -1057,7 +1058,7 @@ select:focus, input:focus, textarea:focus {
 .brand-icon {
   width: 28px;
   height: 28px;
-  border-radius: 50%;
+  border-radius: 0;
   flex-shrink: 0;
 }
 
@@ -2274,6 +2275,12 @@ body:has(#activityDock) .toast-stack.pos-top-center {
   --border: #5b6478; --border-hi: #7c879e; --border-hover: #a3adc2; --scroll: #5b6478;
   --text: #ffffff; --text-soft: #f1f5f9; --muted: #d4d8e0; --dim: #b8c0cc;
   --green: #22e39b; --amber: #ffb020; --red: #ff5c5c;
+}
+:root[data-theme="cobre"] {
+  --bg: #191517; --bg-deep: #100e10; --bg-elev: #231c1e; --card: #2b2325; --card-hi: #392e30;
+  --raise: #443639; --hover: #4b3a3c; --tile: #211b1d; --input: #171315;
+  --border: #49393c; --border-hi: #705858; --border-hover: #94716a; --scroll: #624b4c;
+  --text: #fff5ef; --text-soft: #ebd6cb; --muted: #c3aaa1; --dim: #ac9993; --bt-ink: #191517;
 }
 /* --accent é fundo de botão com texto branco: todos ficam acima de 4,5:1. --accent-hi é borda e brilho. */
 :root[data-accent="ciano"] { --accent: #0e7490; --accent-hi: #06b6d4; --accent-deep: #155e75; --accent-text: #67e8f9; }
@@ -3775,6 +3782,7 @@ body:has(.dock-col[data-panel="activity"]) #activityDock { display: none; }
 .theme-sw[data-theme-pick="contraste"]::after { content: none; }
 .theme-sw[data-theme-pick="indigo"] { background: linear-gradient(135deg, #0a0a18 50%, #1c1c3a 50%); }
 .theme-sw[data-theme-pick="floresta"] { background: linear-gradient(135deg, #08110d 50%, #162a21 50%); }
+.theme-sw[data-theme-pick="cobre"] { background: linear-gradient(135deg, #191517 50%, #644746 50%); }
 
 /* tela grande: buffs das lives e drops ao lado dos eventos */
 .sl-side h4 { margin: 10px 0 6px; }
@@ -5203,12 +5211,9 @@ button.btn.claim-btn.claim-ready {
   .wv-slot[data-summary-dock="bottom"] .wv-summary[data-sum-density="full"] > .wv-sum-pvp { grid-column: 3; grid-row: 5; }
 }
 
-/* Resumo na cor da conta: o fundo inteiro ganha o tom escolhido para a conta e os cartões
-   ficam translúcidos para o tom aparecer por baixo. */
+/* A borda e os cartões identificam a conta, com uma base neutra para comparar dados. */
 .wv-slot[data-acc-color] .wv-summary {
-  background:
-    radial-gradient(110% 80% at 0% 0%, color-mix(in srgb, var(--acc-c) 30%, transparent) 0%, transparent 62%),
-    linear-gradient(180deg, color-mix(in srgb, var(--acc-c) 16%, var(--bg-elev)) 0%, color-mix(in srgb, var(--acc-c) 7%, var(--bg-elev)) 100%);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--acc-c) 11%, var(--bg-elev)), var(--bg-elev) 68%);
   border-color: color-mix(in srgb, var(--acc-c) 38%, var(--border));
 }
 .wv-slot[data-acc-color] .wv-sum-title { color: var(--acc-text); }
@@ -5217,7 +5222,7 @@ button.btn.claim-btn.claim-ready {
 .wv-slot[data-acc-color] .wv-sum-chips .chip,
 .wv-slot[data-acc-color] .wv-sum-pvp,
 .wv-slot[data-acc-color] .wv-sum-kpis > div {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--acc-c) 12%, transparent) 0%, color-mix(in srgb, #000 22%, transparent) 100%);
+  background: color-mix(in srgb, var(--acc-c) 5%, var(--tile));
 }
 .wv-slot[data-acc-color] .wv-sum-hero .hero {
   background: linear-gradient(160deg, color-mix(in srgb, var(--hc) 20%, transparent) 0%, color-mix(in srgb, #000 24%, transparent) 75%);
@@ -5970,6 +5975,37 @@ body.is-popout .monitor-display,
 }
 .activity-dock { container: fixed-activity / size; }
 .activity-dock .log-list { overflow: clip; }
+
+/* Marca, navegação e leitura de métricas */
+.brand-title, .automation-settings-head h2, .settings-section-head h3,
+.hero-val, .sl-kpi b, .pcard-nick { font-family: var(--font-display); }
+.brand-title { font-size: 18px; letter-spacing: -.045em; font-weight: 700; }
+.brand-title > span { color: var(--text-soft); font-weight: 450; }
+.brand-ver { font-variant-numeric: tabular-nums; }
+.topbar { background: linear-gradient(105deg, var(--card) 0%, var(--bg-elev) 48%); }
+.window-bar { background: var(--bg-deep); }
+.acc-tab.active { background: color-mix(in srgb, var(--acc-c, var(--accent)) 12%, var(--card)); }
+.wv-bar { background: linear-gradient(95deg, color-mix(in srgb, var(--acc-c, var(--border)) 9%, var(--card)), var(--tile) 70%); }
+.hero-val, .sl-kpi b, .pcard-stats dd, .wv-sum-kpis dd { font-variant-numeric: tabular-nums lining-nums; }
+.pcard-head { border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+.pcard-nick { font-weight: 650; letter-spacing: -.015em; }
+.pcard.active .pcard-nick { color: var(--acc-text, var(--text-strong)); }
+.pcard-stats dt { color: var(--muted); }
+.pcard-stats dd { font-family: var(--font-display); font-weight: 650; }
+.settings-nav { background: var(--tile); }
+.settings-nav > span { font-size: var(--fs-xs); font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.settings-nav .btn { border-color: transparent; background: transparent; gap: 8px; }
+.settings-nav .btn:hover { background: var(--hover); }
+.settings-nav .btn[aria-current="page"] {
+  background: color-mix(in srgb, var(--accent) 17%, var(--card));
+  color: var(--text-strong); box-shadow: inset 3px 0 var(--accent-hi);
+}
+.settings-nav .btn[aria-current="page"] .ico { color: var(--accent-text); }
+.settings-section-head h3 { font-size: var(--fs-xl); }
+.automation-settings-head { background: linear-gradient(100deg, var(--card-hi), var(--bg-elev) 65%); }
+.app-shell :is(button, summary):focus-visible, .automation-settings :is(button, input, select):focus-visible {
+  outline: 2px solid var(--accent-text); outline-offset: 2px;
+}
 .activity-dock .log-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 @container fixed-activity (max-height: 740px) {
   .activity-dock .log-list > li:nth-child(n+11) { display: none; }
