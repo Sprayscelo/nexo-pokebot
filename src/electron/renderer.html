@@ -1116,6 +1116,7 @@
                 <div class="field"><label for="cSniperMinGold">Reserva Gold</label><input type="number" id="cSniperMinGold" min="0" step="10000" value="0" /></div>
                 <div class="field"><label for="cSniperMinOrbs">Reserva Gemas</label><input type="number" id="cSniperMinOrbs" min="0" step="10" value="0" /></div>
               </div>
+              <div class="hint-text hidden" id="sniperEditHint" role="status">Editando regra do Sniper</div>
               <div class="sniper-add-row">
                 <select id="sniperTargetKind" aria-label="Tipo de alvo">
                   <option value="item">Item</option>
@@ -1139,6 +1140,7 @@
                 <input type="number" id="sniperMaxQty" min="0" step="1" placeholder="Qtd (0=ilimit.)" title="Quantidade máxima a comprar (0 = sem limite)" aria-label="Quantidade máxima" />
                 <label class="pill-chk"><input type="checkbox" id="sniperAutoBuy" /> Auto-comprar</label>
                 <button type="button" class="btn sm primary" id="btnSniperAdd">Adicionar</button>
+                <button type="button" class="btn sm hidden" id="btnSniperCancelEdit">Cancelar edição</button>
               </div>
               <ul class="sniper-rules" id="sniperRulesList"></ul>
               <ul class="sniper-hits" id="sniperHitsList"></ul>

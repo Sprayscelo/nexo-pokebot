@@ -6674,6 +6674,17 @@ export function createHeadlessController(options = {}) {
     };
 
     const updateConfig = (patch = {}) => {
+        if (patch.sniperRuleEdit) {
+            const edit = patch.sniperRuleEdit;
+            const rules = config.sniperRules || [];
+            if (!rules.some((rule) => rule.id === edit.id)) throw new Error('A regra do Sniper não está mais disponível.');
+            patch = {
+                ...patch,
+                sniperRules: rules.map((rule) => rule.id === edit.id
+                    ? { ...rule, ...edit, boughtQty: rule.boughtQty, enabled: rule.enabled }
+                    : rule),
+            };
+        }
         const prevGuideMode = config.huntGuideMode;
         const prevGuideMetric = config.huntGuideMetric;
         const prevFarmObjective = config.farmObjective;

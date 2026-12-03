@@ -33,6 +33,8 @@ let chatReminderTimer = null;
 let lastDropsSig = '';
 let lastTrainerSig = '';
 let lastSniperSig = '';
+let sniperRuleEdit = null;
+const sniperRuleSaves = new Set();
 let lastAdvisorSig = '';
 let lastAutoColSig = '';
 const autoColUserDirtyByAcc = {};
@@ -470,6 +472,8 @@ function selectAccount(acc) {
     if (!ACCOUNTS.includes(acc)) return;
     if (acc === activeAccount) return;
     activeAccount = acc;
+    if (sniperRuleEdit) setSniperRuleEditor();
+    updateSniperSaveControls();
     for (const id of ACCOUNTS) {
         const tab = document.querySelector(`.acc-tab[data-acc="${id}"]`);
         tab?.classList.toggle('active', id === acc);
@@ -3161,6 +3165,7 @@ function renderSniperCard(data) {
                         `${r.autoBuy ? '<span class="sniper-tag auto">AUTO</span>' : '<span class="sniper-tag">AVISO</span>'}</div>` +
                         `<div class="sniper-rule-sub">${filters.join(' · ')}${minTxt}${avgTxt}${qtyTxt}</div></div>` +
                         `<div class="sniper-rule-acts">` +
+                        `<button type="button" class="btn sm" data-sn-act="edit" data-sn-id="${escapeHtml(r.id)}">Editar</button>` +
                         `<button type="button" class="btn sm" data-sn-act="toggle-auto" data-sn-id="${escapeHtml(r.id)}" title="Alternar compra automática / só avisar">${r.autoBuy ? 'Auto' : 'Aviso'}</button>` +
                         `<button type="button" class="btn sm" data-sn-act="toggle-on" data-sn-id="${escapeHtml(r.id)}" title="Ativar/pausar regra">${r.enabled !== false ? 'Ativa' : 'Pausada'}</button>` +
                         `<button type="button" class="btn sm danger" data-sn-act="del" data-sn-id="${escapeHtml(r.id)}" title="Remover regra">×</button>` +
@@ -3190,6 +3195,40 @@ function renderSniperCard(data) {
                     `<span>${fmtNum(h.price)} ${moedaTxt} · ${tm}</span></li>`;
             }).join('');
         }
+    }
+}
+
+function setSniperRuleEditor(rule = null) {
+    sniperRuleEdit = rule;
+    const isPoke = rule?.kind === 'pokemon';
+    const targetLabel = (name, id) => [name, id > 0 ? `(#${id})` : ''].filter(Boolean).join(' ');
+    const fields = {
+        sniperTargetKind: isPoke ? 'pokemon' : 'item',
+        sniperItemInput: rule && !isPoke ? targetLabel(rule.itemName, rule.itemId) : '',
+        sniperPokeInput: isPoke ? targetLabel(rule.speciesName, rule.speciesId) : '',
+        sniperMinNota: rule?.minNota || '',
+        sniperMinPower: rule?.minPower || '',
+        sniperMinIv: rule?.minIv || '',
+        sniperMinLevel: rule?.minLevel || '',
+        sniperMaxLevel: rule?.maxLevel || '',
+        sniperCurrency: rule?.currency === 'orb' ? 'orb' : 'gold',
+        sniperMaxPrice: rule?.maxPrice ?? '',
+        sniperMaxQty: rule?.maxQty ?? '',
+    };
+    for (const [id, value] of Object.entries(fields)) $(id).value = value;
+    $('sniperOnlyShiny').checked = Boolean(rule?.onlyShiny);
+    $('sniperAutoBuy').checked = Boolean(rule?.autoBuy);
+    $('sniperTargetKind').dispatchEvent(new Event('change'));
+    $('sniperEditHint').classList.toggle('hidden', !rule);
+    $('btnSniperCancelEdit').classList.toggle('hidden', !rule);
+    $('btnSniperAdd').textContent = rule ? 'Salvar regra' : 'Adicionar';
+    if (rule) $(isPoke ? 'sniperPokeInput' : 'sniperItemInput').focus();
+}
+
+function updateSniperSaveControls() {
+    const saving = sniperRuleSaves.has(activeAccount);
+    for (const control of document.querySelectorAll('.sniper-add-row input, .sniper-add-row select, .sniper-add-row button')) {
+        control.disabled = saving;
     }
 }
 
@@ -6853,7 +6892,11 @@ function wireEvents() {
     };
     $('sniperTargetKind')?.addEventListener('change', syncSniperModeInputs);
     syncSniperModeInputs();
+    $('btnSniperCancelEdit')?.addEventListener('click', () => setSniperRuleEditor());
     $('btnSniperAdd')?.addEventListener('click', async () => {
+        const acc = activeAccount;
+        if (sniperRuleSaves.has(acc)) return;
+        const editing = sniperRuleEdit;
         const kind = $('sniperTargetKind')?.value === 'pokemon' ? 'pokemon' : 'item';
         const maxPrice = Math.floor(Number($('sniperMaxPrice')?.value || 0));
         if (!Number.isFinite(maxPrice) || maxPrice <= 0) {
@@ -6863,7 +6906,31 @@ function wireEvents() {
         const currency = $('sniperCurrency')?.value === 'orb' ? 'orb' : 'gold';
         const maxQty = Math.max(0, Math.floor(Number($('sniperMaxQty')?.value || 0) || 0));
         const autoBuy = Boolean($('sniperAutoBuy')?.checked);
-        const curRules = [...(snapshots[activeAccount]?.config?.sniperRules || [])];
+        const saveRule = async (target, newId) => {
+            const changes = { ...target, kind, currency, maxPrice, maxQty, autoBuy };
+            const curRules = snapshots[acc]?.config?.sniperRules || [];
+            const config = editing
+                ? { sniperRuleEdit: { ...changes, id: editing.id } }
+                : { sniperRules: [...curRules, { ...changes, id: newId, boughtQty: 0, enabled: true }] };
+            sniperRuleSaves.add(acc);
+            updateSniperSaveControls();
+            try {
+                const res = await sendAction('set-config', { config }, acc);
+                if (!res?.ok) throw new Error(res?.error || 'Tente salvar novamente.');
+                if (acc !== activeAccount || sniperRuleEdit !== editing) return;
+                if (editing) {
+                    setSniperRuleEditor();
+                    showToast({ kind: 'ok', title: 'Sniper', text: 'Regra atualizada.', account: acc });
+                } else {
+                    $(kind === 'pokemon' ? 'sniperPokeInput' : 'sniperItemInput').value = '';
+                }
+            } catch (error) {
+                showToast({ kind: 'error', title: 'Não foi possível salvar a regra', text: error.message, account: acc });
+            } finally {
+                sniperRuleSaves.delete(acc);
+                if (activeAccount === acc) updateSniperSaveControls();
+            }
+        };
 
         if (kind === 'pokemon') {
             for (const id of ['sniperMinNota', 'sniperMinPower', 'sniperMinIv', 'sniperMinLevel', 'sniperMaxLevel']) {
@@ -6896,9 +6963,7 @@ function wireEvents() {
                 speciesId = found ? Number(found.id) : (idMatch ? Number(idMatch[1]) : 0);
                 speciesName = found ? found.name : rawSp.replace(/\s*\(#\d+\)$/, '').trim();
             }
-            curRules.push({
-                id: `sr_pk_${speciesId || 'any'}_${Date.now()}`,
-                kind: 'pokemon',
+            await saveRule({
                 speciesId,
                 speciesName,
                 minLevel,
@@ -6907,15 +6972,7 @@ function wireEvents() {
                 minPower: Number($('sniperMinPower')?.value || 0),
                 minIv: Number($('sniperMinIv')?.value || 0),
                 onlyShiny: Boolean($('sniperOnlyShiny')?.checked),
-                currency,
-                maxPrice,
-                maxQty,
-                boughtQty: 0,
-                autoBuy,
-                enabled: true,
-            });
-            if ($('sniperPokeInput')) $('sniperPokeInput').value = '';
-            await sendAction('set-config', { config: { sniperRules: curRules } });
+            }, `sr_pk_${speciesId || 'any'}_${Date.now()}`);
             return;
         }
 
@@ -6935,29 +6992,21 @@ function wireEvents() {
             return;
         }
         const itemName = found ? found.name : rawText.replace(/\s*\(#\d+\)$/, '').trim();
-        curRules.push({
-            id: `sr_${itemId}_${Date.now()}`,
-            kind: 'item',
-            itemId,
-            itemName,
-            currency,
-            maxPrice,
-            maxQty,
-            boughtQty: 0,
-            autoBuy,
-            enabled: true,
-        });
-        if ($('sniperItemInput')) $('sniperItemInput').value = '';
-        await sendAction('set-config', { config: { sniperRules: curRules } });
+        await saveRule({ itemId, itemName }, `sr_${itemId}_${Date.now()}`);
     });
     $('sniperRulesList')?.addEventListener('click', async (ev) => {
         const btn = ev.target.closest('[data-sn-act]');
-        if (!btn) return;
+        if (!btn || sniperRuleSaves.has(activeAccount)) return;
         const act = btn.dataset.snAct;
         const id = btn.dataset.snId;
         let curRules = [...(snapshots[activeAccount]?.config?.sniperRules || [])];
-        if (act === 'del') {
+        if (act === 'edit') {
+            const rule = curRules.find((r) => r.id === id);
+            if (rule) setSniperRuleEditor(rule);
+            return;
+        } else if (act === 'del') {
             curRules = curRules.filter((r) => r.id !== id);
+            if (sniperRuleEdit?.id === id) setSniperRuleEditor();
         } else if (act === 'toggle-auto') {
             curRules = curRules.map((r) => (r.id === id ? { ...r, autoBuy: !r.autoBuy } : r));
         } else if (act === 'toggle-on') {

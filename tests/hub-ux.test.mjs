@@ -167,6 +167,49 @@ test('os quatro modos preservam o jogo e só a confirmação do Eco inicia Headl
     assert.equal(window.document.querySelector('#wv-body-2 webview'), null);
 });
 
+test('Sniper preenche, cancela e salva a edição de uma regra da conta ativa', async (t) => {
+    const fixture = savedAccounts();
+    const rule = {
+        id: 'regra-pikachu', kind: 'pokemon', speciesId: 25, speciesName: 'Pikachu',
+        minLevel: 10, maxLevel: 50, minNota: 4, minPower: 2, minIv: 80,
+        onlyShiny: true, currency: 'orb', maxPrice: 15, maxQty: 2, autoBuy: false,
+        boughtQty: 1, enabled: false,
+    };
+    fixture[1].config.sniperRules = [rule];
+    fixture[1].sniper = { rules: [rule] };
+    const { element, click, change, calls, actionReplies } = await mountHub(t, fixture);
+    await click('[data-subtab="automation"]');
+    await click('[data-sn-act="edit"]');
+    assert.equal(element('#sniperPokeInput').value, 'Pikachu (#25)');
+    assert.equal(element('#sniperMinPower').value, '2');
+    assert.equal(element('#sniperOnlyShiny').checked, true);
+    await click('#btnSniperCancelEdit');
+    assert.equal(element('#btnSniperAdd').textContent, 'Adicionar');
+    assert.equal(calls.length, 0);
+
+    await click('[data-sn-act="edit"]');
+    await change('#sniperMaxPrice', '20');
+    actionReplies.set('set-config:1', () => ({ ok: false, error: 'Falha simulada' }));
+    await click('#btnSniperAdd');
+    assert.equal(element('#btnSniperAdd').textContent, 'Salvar regra');
+    assert.equal(element('#sniperMaxPrice').value, '20');
+    actionReplies.set('set-config:1', () => ({ ok: true }));
+    await click('#btnSniperAdd');
+    assert.deepEqual(calls.at(-1), {
+        action: 'set-config', account: 1, payload: {
+            config: { sniperRuleEdit: {
+                id: rule.id, kind: rule.kind, speciesId: rule.speciesId, speciesName: rule.speciesName,
+                minLevel: 10, maxLevel: 50, minNota: 4, minPower: 2, minIv: 80,
+                onlyShiny: true, currency: 'orb', maxPrice: 20, maxQty: 2, autoBuy: false,
+            } },
+        },
+    });
+    assert.equal(element('#btnSniperAdd').textContent, 'Adicionar');
+    await click('[data-sn-act="edit"]');
+    await click('.acc-tab[data-acc="2"]');
+    assert.equal(element('#btnSniperAdd').textContent, 'Adicionar');
+});
+
 test('falha parcial no Eco mantém o jogo afetado e conclui a transição da outra conta', async (t) => {
     const { window, element, click, waitFor, calls, actionReplies } = await mountHub(t);
     await click('[data-view="grid"]');
