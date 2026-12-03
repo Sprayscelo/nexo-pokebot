@@ -5866,11 +5866,39 @@ body.is-popout .window-bar { display: none !important; }
   .monitor-summary .wv-sum-events .ev:nth-child(n+3) { display: none; }
   .monitor-summary .wv-sum-kpis > div:nth-child(n+5) { display: block; }
 }
-@container wvsum (min-height: 450px) and (min-width: 230px) {
-  .wv-slot .wv-summary .monitor-summary:has(.wv-sum-hero) .wv-sum-kpis { display: none; }
-  .monitor-summary .wv-sum-hero { display: grid; }
-  .monitor-summary .wv-sum-chips { display: grid; }
-  .monitor-summary .wv-sum-spark { display: grid; }
+@container wvsum ((min-width: 400px) and (min-height: 70px)) or ((min-width: 215px) and (min-height: 150px)) or ((min-width: 150px) and (min-height: 400px)) {
+  .wv-slot .wv-summary[data-sum-density="full"] .monitor-summary .wv-sum-kpis { display: none; }
+  .wv-slot .wv-summary[data-sum-density="full"] .monitor-summary .wv-sum-hero {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .wv-slot .wv-summary[data-sum-density="full"] .monitor-summary .wv-sum-hero .hero.catch { grid-column: auto; }
+  .monitor-summary .wv-sum-hero .hero { min-width: 0; padding: 4px 5px; }
+  .monitor-summary .wv-sum-hero .hero-lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .monitor-summary .wv-sum-hero .hero-val { font-size: var(--fs-md); line-height: 1.15; }
+  .monitor-summary .wv-sum-hero .hero-rate-pill { display: none; }
+  .monitor-summary .wv-sum-hero .spark { height: 16px; }
+}
+@container wvsum (max-width: 214px) and (min-height: 400px) {
+  .wv-slot .wv-summary[data-sum-density="full"] .monitor-summary .wv-sum-hero { grid-template-columns: minmax(0, 1fr); }
+}
+@container wvsum (max-height: 134px) or (max-width: 329px) {
+  .monitor-summary .wv-sum-hero .hero-sub { display: none; }
+}
+@container wvsum (min-width: 520px) and (min-height: 225px) {
+  .monitor-summary .wv-sum-hero .hero-val { font-size: 18px; }
+  .monitor-summary .wv-sum-hero .spark { height: 22px; }
+}
+@container wvsum ((min-width: 400px) and (min-height: 145px)) or ((min-width: 215px) and (min-height: 280px)) {
+  .monitor-summary .wv-sum-chips { display: grid; grid-column: 1 / -1; }
+}
+@container wvsum ((min-width: 330px) and (min-height: 100px)) or (min-height: 170px) {
+  .monitor-summary .wv-sum-spark { display: grid; grid-column: 1 / -1; }
+}
+@container wvsum (min-width: 330px) {
+  .monitor-summary .wv-sum-spark { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); }
+  .monitor-summary .wv-sum-spark > span { display: inline-flex; }
 }
 
 .wv-placeholder.has-live, .stage-live .sl-bottom .sl-col { overflow: clip; }
