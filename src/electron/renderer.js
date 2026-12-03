@@ -416,9 +416,9 @@ async function closeEmbeddedForAccount(acc, { startHeadless = false } = {}) {
     wvZoomObservers.delete(acc);
     if (wv) {
         webviews.delete(acc);
-        try { wv.src = 'about:blank'; } catch { /* ignore */ }
-        try { wv.remove(); } catch { /* ignore */ }
+        wv.remove();
     }
+    delete window.nexoPkXp[acc];
     audioState.delete(acc);
     updateAudioIndicators(acc);
     applySummaryLayout();
@@ -6332,8 +6332,8 @@ async function refreshPerfPanel() {
     const wv = perf.cpu?.Webview;
     const mem = perf.memory || null;
     const wsRate = perf.wsFramesPerSec;
-    const parts = [];
-    if (wv != null) parts.push(`Jogos embutidos: ${wv}% CPU`);
+    const parts = [`Jogos embutidos: ${webviews.size} abertos, ${getVisibleWebviewAccounts().length} visíveis`];
+    if (wv != null) parts.push(`CPU dos jogos: ${wv}%`);
     if (mem?.Total != null) {
         parts.push(
             `RAM total: ${Math.round(mem.Total)} MB (Hub ${Math.round(mem.Hub || 0)} · Jogos ${Math.round(mem.Webview || 0)} · GPU ${Math.round(mem.GPU || 0)} · Main ${Math.round(mem.Browser || 0)})`
