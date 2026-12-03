@@ -16,6 +16,51 @@ const MAIN_WORLD_HOOK = `(() => {
 
     window.__pbNeedCampoFeed = true;
 
+    const PB_WS_TYPES = new Set([
+        'pong',
+        'diaSazonal',
+        'garantiaLure',
+        'bestiarioDegrau',
+        'ginasio',
+        'raid',
+        'showdown',
+        'campeonato',
+        'raid.info',
+        'raid.fichas',
+        'treino',
+        'treino.resultado',
+        'wiki.economia',
+        'guild.bossRaid',
+        'guild',
+        'csv',
+        'csv.dados',
+        'csv.pronto',
+        'pokemon.evoluir',
+        'pokemon.mega',
+        'tm.aplicar',
+        'pokemon.refinar',
+        'pokemon.reduzirNivel',
+        'ranking.ficha',
+        'shiny.captura',
+        'drop.raro',
+        'topCatch',
+        'ranking',
+        'torre',
+        'votoCreditado',
+        'sessao.renovada',
+        'welcome',
+        'estado',
+        'campo.init',
+        'campo',
+        'batalha',
+        'pvp',
+        'market',
+        'erro',
+        'leilao',
+        'leilao.lote',
+        'mktSorteio',
+    ]);
+
     const origSend = NativeWS.prototype.send;
     const bindSocket = (sock) => {
         try {
@@ -24,7 +69,8 @@ const MAIN_WORLD_HOOK = `(() => {
             window.__pbGameWs = sock;
             sock.addEventListener('message', (ev) => {
                 if (typeof ev.data !== 'string' || !ev.data.startsWith('{')) return;
-                if (!ev.data.includes('"t":')) return;
+                const typeMatch = ev.data.match(/"t"\\s*:\\s*"([^"]+)"/);
+                if (!typeMatch || !PB_WS_TYPES.has(typeMatch[1])) return;
                 window.postMessage({ __pbHub: 'ws-frame', data: ev.data }, '*');
             });
             if (window.__pbNeedCampoFeed !== false && sock.readyState === 1) {
@@ -70,6 +116,34 @@ const MAIN_WORLD_HOOK = `(() => {
             } catch {}
         }
     };
+
+    window.__pbHideMarketLottery = true;
+    const applyHideMarketLottery = () => {
+        try {
+            const hide = window.__pbHideMarketLottery !== false;
+            let style = document.getElementById('pb-hide-smk-style');
+            if (hide) {
+                if (!style) {
+                    const parent = document.head || document.documentElement;
+                    if (!parent) return;
+                    style = document.createElement('style');
+                    style.id = 'pb-hide-smk-style';
+                    style.textContent = '#smk, .smk, .smk-janela { display: none !important; visibility: hidden !important; pointer-events: none !important; }';
+                    parent.appendChild(style);
+                }
+            } else if (style) {
+                style.remove();
+            }
+        } catch {}
+    };
+    window.__pbSetHideMarketLottery = (hide) => {
+        window.__pbHideMarketLottery = Boolean(hide);
+        applyHideMarketLottery();
+    };
+    applyHideMarketLottery();
+    if (typeof document !== 'undefined' && document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', applyHideMarketLottery, { once: true });
+    }
 
     if (typeof NativeWS === 'function') {
         try {
@@ -171,6 +245,59 @@ const MAIN_WORLD_HOOK = `(() => {
     };
     setInterval(checkSession, 2500);
     setTimeout(checkSession, 800);
+
+    const nativeRAF = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame.bind(window) : null;
+    const nativeCAF = typeof window.cancelAnimationFrame === 'function' ? window.cancelAnimationFrame.bind(window) : null;
+    window.__pbThrottleHidden = false;
+    let nextThrottledRafId = -1;
+    const throttledRafTimers = new Map();
+    if (nativeRAF) {
+        window.requestAnimationFrame = (cb) => {
+            if (!window.__pbThrottleHidden || typeof cb !== 'function') return nativeRAF(cb);
+            const id = nextThrottledRafId--;
+            const timer = setTimeout(() => {
+                throttledRafTimers.delete(id);
+                try {
+                    cb(performance.now());
+                } catch {}
+            }, 180);
+            throttledRafTimers.set(id, timer);
+            return id;
+        };
+    }
+    window.cancelAnimationFrame = (id) => {
+        const timer = throttledRafTimers.get(id);
+        if (timer !== undefined) {
+            clearTimeout(timer);
+            throttledRafTimers.delete(id);
+            return;
+        }
+        if (nativeCAF) nativeCAF(id);
+    };
+
+    if (typeof window.addEventListener === 'function') {
+        window.addEventListener('message', (ev) => {
+            if (ev.source !== window || !ev.data || typeof ev.data !== 'object' || !ev.data.__pbHubCmd) return;
+            const cmd = ev.data.__pbHubCmd;
+            if (cmd === 'send') {
+                window.__pbHubSend(ev.data.rawJson);
+            } else if (cmd === 'read-hunt') {
+                Promise.resolve(window.__pbHubReadHunt(ev.data.metric))
+                    .then((result) => window.postMessage({
+                        __pbHub: 'hunt-result',
+                        queryId: ev.data.queryId,
+                        result: result ?? null,
+                    }, '*'))
+                    .catch(() => window.postMessage({
+                        __pbHub: 'hunt-result',
+                        queryId: ev.data.queryId,
+                        result: null,
+                    }, '*'));
+            } else if (cmd === 'throttle') {
+                window.__pbThrottleHidden = Boolean(ev.data.hidden);
+            }
+        });
+    }
 })();`;
 
 const injectMainWorldHook = () => {
@@ -183,13 +310,34 @@ const injectMainWorldHook = () => {
 injectMainWorldHook();
 window.addEventListener('DOMContentLoaded', injectMainWorldHook, { once: true });
 
+let sentAlive = false;
+
 window.addEventListener('message', (ev) => {
     if (ev.source !== window || !ev.data || typeof ev.data !== 'object') return;
     if (ev.data.__pbHub === 'ws-frame' && typeof ev.data.data === 'string') {
-        ipcRenderer.sendToHost('pb-ws-frame', ev.data.data);
+        ipcRenderer.send('hub:webview-direct-ws-frame', ev.data.data);
+        if (!sentAlive) {
+            sentAlive = true;
+            ipcRenderer.sendToHost('pb-ws-alive', true);
+        }
     } else if (ev.data.__pbHub === 'session' && ev.data.session) {
-        ipcRenderer.sendToHost('pb-session', ev.data.session);
+        ipcRenderer.send('hub:webview-direct-session', ev.data.session);
+    } else if (ev.data.__pbHub === 'hunt-result') {
+        ipcRenderer.send('hub:webview-hunt-result', {
+            queryId: ev.data.queryId,
+            result: ev.data.result ?? null,
+        });
     } else if (ev.data.__pbHub === 'game-eco-preserved') {
         ipcRenderer.sendToHost('pb-game-eco', true);
     }
+});
+
+ipcRenderer.on('pb-direct-ws-send', (_ev, rawJson) => {
+    window.postMessage({ __pbHubCmd: 'send', rawJson }, '*');
+});
+ipcRenderer.on('pb-direct-read-hunt', (_ev, payload) => {
+    window.postMessage({ __pbHubCmd: 'read-hunt', ...(payload || {}) }, '*');
+});
+ipcRenderer.on('pb-direct-throttle', (_ev, payload) => {
+    window.postMessage({ __pbHubCmd: 'throttle', hidden: Boolean(payload?.hidden) }, '*');
 });

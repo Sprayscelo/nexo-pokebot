@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -430,10 +430,25 @@ test('gui: bridge WS integra Sniper de Pokemon por nivel ponta a ponta', async (
             assert.equal(snap.sniper.recentHits.length, 1);
             assert.equal(snap.sniper.recentHits[0].kind, 'pokemon');
             assert.equal(snap.sniper.recentHits[0].level, 350);
+
+            assert.equal(snap.config.sniperHideLotteryPopup, true);
+            assert.equal(snap.sniper.hideLotteryPopup, true);
+            controller.updateConfig({ sniperHideLotteryPopup: false });
+            const snapOff = controller.getSnapshot({ includeHunts: false });
+            assert.equal(snapOff.config.sniperHideLotteryPopup, false);
+            assert.equal(snapOff.sniper.hideLotteryPopup, false);
         } finally {
             controller.stop();
         }
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('webview-preload oculta popup Sorteio da Liberacao (#smk/.smk-janela) sem afetar sorteioUi', () => {
+    const preloadSrc = readFileSync('src/electron/webview-preload.cjs', 'utf8');
+    assert.ok(preloadSrc.includes('__pbSetHideMarketLottery'));
+    assert.ok(preloadSrc.includes('pb-hide-smk-style'));
+    assert.ok(preloadSrc.includes('.smk-janela'));
+    assert.equal(preloadSrc.includes('\u2014'), false);
 });

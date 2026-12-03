@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startGuiServer } from '../headless/gui-server.mjs';
+import { createMobileSyncServer, exportSyncBundle, importSyncBundle } from '../headless/mobile-sync.mjs';
 import { prepareDataRoot } from '../headless/data-dir.mjs';
 import { createPerfSampler } from './perf-meter.mjs';
 import { createJornadaPilot, createJornadaStorage, JORNADA_POLL_MS } from './jornada-link.mjs';
@@ -35,7 +36,7 @@ const ACCOUNT_IDS = [1, 2, 3, 4];
 app.setName('Nexo PokeBot');
 app.setAppUserModelId('com.nexo.pokebot');
 app.setPath('userData', join(DATA_ROOT, '.pokebot-hub-data'));
-app.commandLine.appendSwitch('disk-cache-size', String(32 * 1024 * 1024));
+app.commandLine.appendSwitch('disk-cache-size', String(256 * 1024 * 1024));
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaRouter');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
@@ -489,6 +490,150 @@ async function startAccountServer(account) {
     return entry;
 }
 
+const MOBILE_PREFS_PATH = join(DATA_ROOT, '.pokebot-mobile-prefs.json');
+let mobileSyncServer = null;
+
+function readMobileSyncPrefs() {
+    try {
+        if (!existsSync(MOBILE_PREFS_PATH)) return { enabled: false };
+        const parsed = JSON.parse(readFileSync(MOBILE_PREFS_PATH, 'utf8'));
+        return { enabled: Boolean(parsed?.enabled) };
+    } catch {
+        return { enabled: false };
+    }
+}
+
+function writeMobileSyncPrefs(prefs) {
+    try {
+        mkdirSync(DATA_ROOT, { recursive: true });
+        writeFileSync(MOBILE_PREFS_PATH, JSON.stringify({ enabled: Boolean(prefs?.enabled) }, null, 2), 'utf8');
+    } catch {
+        // ignore
+    }
+}
+
+function getControllersMap() {
+    const m = new Map();
+    for (const acc of ACCOUNT_IDS) {
+        const ctrl = servers.get(acc)?.instance?.controller;
+        if (ctrl) m.set(acc, ctrl);
+    }
+    return m;
+}
+
+function getMobileAccountsSummary() {
+    const out = [];
+    for (const acc of ACCOUNT_IDS) {
+        const entry = servers.get(acc);
+        const ctrl = entry?.instance?.controller;
+        const rawSess = ctrl?.getRawSession?.() || null;
+        const live = ctrl?.getLiveCredentials?.() || null;
+        const snap = ctrl?.getSnapshot?.({ includeHunts: false, advisorLists: false }) || null;
+        const snapNick = snap?.trainer?.nick && snap.trainer.nick !== '-' ? snap.trainer.nick : null;
+        out.push({
+            account: acc,
+            nick: rawSess?.nick || snapNick || `Conta ${acc}`,
+            hasSession: Boolean(rawSess?.token && rawSess?.nick),
+            hasTwitch: Boolean(live?.twitchToken),
+            hasKick: Boolean(live?.kickToken),
+            status: snap?.status || 'offline',
+            embeddedOpen: Boolean(entry?.attached),
+        });
+    }
+    return out;
+}
+
+async function releaseAccountsForMobileHandoff(accs = ACCOUNT_IDS, { pauseHeadless = false } = {}) {
+    const list = (Array.isArray(accs) && accs.length ? accs : ACCOUNT_IDS).map(Number);
+    let hadAttached = false;
+    for (const acc of list) {
+        const entry = servers.get(acc);
+        if (!entry) continue;
+        if (entry.attached) {
+            hadAttached = true;
+            const { onDetach } = entry.attached;
+            entry.attached = null;
+            try { onDetach(); } catch { /* ignore */ }
+        }
+        if (pauseHeadless) {
+            try { await entry.instance?.controller?.pause?.(); } catch { /* ignore */ }
+        }
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('hub:mobile-handoff-paused', { accounts: list });
+    }
+    if (hadAttached) {
+        await new Promise((resolveWait) => setTimeout(resolveWait, 150));
+    }
+    refreshTrayMenu();
+}
+
+async function startPcMobileSyncServer() {
+    if (mobileSyncServer) return mobileSyncServer;
+    const baseOpts = {
+        getControllers: getControllersMap,
+        role: 'pc',
+        host: '0.0.0.0',
+        port: 17899,
+        dataRoot: DATA_ROOT,
+        onBeforeHandoffOut: (accs) => releaseAccountsForMobileHandoff(accs, { pauseHeadless: false }),
+        log: (msg) => console.log('[mobile-sync]', msg),
+    };
+    try {
+        mobileSyncServer = await createMobileSyncServer(baseOpts);
+    } catch (err) {
+        if (err?.code === 'EADDRINUSE') {
+            mobileSyncServer = await createMobileSyncServer({ ...baseOpts, port: 0 });
+        } else {
+            throw err;
+        }
+    }
+    return mobileSyncServer;
+}
+
+async function stopPcMobileSyncServer() {
+    if (!mobileSyncServer) return;
+    const srv = mobileSyncServer;
+    mobileSyncServer = null;
+    await srv.close();
+}
+
+function getMobileSyncState() {
+    if (mobileSyncServer) {
+        const info = mobileSyncServer.getPairingInfo();
+        const lanIps = Array.isArray(info.lanUrls)
+            ? info.lanUrls.map((u) => {
+                try { return new URL(u).hostname; } catch { return ''; }
+            }).filter(Boolean)
+            : [];
+        return {
+            running: true,
+            host: mobileSyncServer.host || '0.0.0.0',
+            lanIps,
+            pairUrls: info.pairUrl ? [info.pairUrl] : [],
+            clientsCount: 0,
+            ...info,
+            accountsSummary: getMobileAccountsSummary(),
+        };
+    }
+    return {
+        running: false,
+        port: 17899,
+        host: '0.0.0.0',
+        lanIps: [],
+        lanUrl: '',
+        lanUrls: [],
+        localUrl: '',
+        pairUrl: '',
+        pin: '',
+        pairCode: '',
+        pairUrls: [],
+        qrSvg: '',
+        clientsCount: 0,
+        accountsSummary: getMobileAccountsSummary(),
+    };
+}
+
 let loadedHuntExtDir = null;
 async function loadHuntExtensionIntoPartitions(dir = null) {
     const extDir = dir || findHuntExtensionDir({ cwd: DATA_ROOT });
@@ -543,20 +688,36 @@ const perf = createPerfSampler({
 // reaproveita o que já foi montado; ações do usuário chamam sem argumento e recebem dado fresco.
 let snapshotsCache = null;
 let snapshotsCacheAt = 0;
-function getAllSnapshots({ maxAgeMs = 0 } = {}) {
+let snapshotsCacheScope = '';
+function getAllSnapshots({ maxAgeMs = 0, activeAccount = null, settingsAccount = null, liteOnly = false } = {}) {
     const now = Date.now();
-    if (maxAgeMs > 0 && snapshotsCache && now - snapshotsCacheAt < maxAgeMs) return snapshotsCache;
-    snapshotsCache = perf.measureSnapshots(buildAllSnapshots);
+    const detailed = new Set([activeAccount, settingsAccount].map(Number).filter((acc) => ACCOUNT_IDS.includes(acc)));
+    const scope = liteOnly ? 'lite' : detailed.size ? [...detailed].sort().join(',') : 'all';
+    if (
+        maxAgeMs > 0
+        && snapshotsCache
+        && now - snapshotsCacheAt < maxAgeMs
+        && (liteOnly || snapshotsCacheScope === 'all' || snapshotsCacheScope === scope)
+    ) {
+        return snapshotsCache;
+    }
+    snapshotsCache = perf.measureSnapshots(() => buildAllSnapshots({ detailed, liteOnly }));
     snapshotsCacheAt = Date.now();
+    snapshotsCacheScope = scope;
     return snapshotsCache;
 }
 
-function buildAllSnapshots() {
+function buildAllSnapshots({ detailed, liteOnly }) {
     const out = {};
     for (const acc of ACCOUNT_IDS) {
         const entry = servers.get(acc);
         if (!entry) continue;
-        const snap = entry.instance.controller.getSnapshot({ includeHunts: false, advisorLists: false });
+        const snap = entry.instance.controller.getSnapshot({
+            includeHunts: false,
+            advisorLists: false,
+            includeCatalogs: false,
+            lite: liteOnly || (detailed.size > 0 && !detailed.has(acc)),
+        });
         out[acc] = {
             ...snap,
             account: acc,
@@ -599,7 +760,7 @@ function fmtTrayNum(n) {
 
 function refreshTrayMenu(snapsArg = null) {
     if (!tray || tray.isDestroyed()) return;
-    const snaps = snapsArg || getAllSnapshots({ maxAgeMs: 4_000 });
+    const snaps = snapsArg || getAllSnapshots({ maxAgeMs: 4_000, liteOnly: true });
     const sigParts = [];
     const tooltipParts = [];
     const accountItems = [];
@@ -723,6 +884,23 @@ function setupTray() {
     }
 }
 
+const webviewContentsByAcc = new Map();
+const webviewAccByWcId = new Map();
+const webviewThrottleState = new Map();
+let visibleWebviewAccounts = new Set();
+let hubWindowVisible = true;
+
+function syncWebviewThrottling() {
+    for (const [acc, wc] of webviewContentsByAcc) {
+        if (!wc || wc.isDestroyed()) continue;
+        const hidden = !hubWindowVisible || !visibleWebviewAccounts.has(acc);
+        if (webviewThrottleState.get(acc) === hidden) continue;
+        webviewThrottleState.set(acc, hidden);
+        try { wc.setFrameRate?.(hidden ? 12 : 60); } catch { /* ignore */ }
+        try { wc.send('pb-direct-throttle', { hidden }); } catch { /* ignore */ }
+    }
+}
+
 function registerWebviewSecurity() {
     const preloadPath = join(HERE, 'webview-preload.cjs');
 
@@ -762,6 +940,28 @@ function registerWebviewSecurity() {
         });
 
         if (contents.getType() !== 'webview') return;
+        let ownerAcc = 0;
+        for (const acc of ACCOUNT_IDS) {
+            if (contents.session === session.fromPartition(`persist:conta${acc}`)) {
+                ownerAcc = acc;
+                break;
+            }
+        }
+        if (ownerAcc) {
+            webviewContentsByAcc.set(ownerAcc, contents);
+            webviewAccByWcId.set(contents.id, ownerAcc);
+            webviewThrottleState.delete(ownerAcc);
+            syncWebviewThrottling();
+            contents.on('dom-ready', () => {
+                webviewThrottleState.delete(ownerAcc);
+                syncWebviewThrottling();
+            });
+            contents.once('destroyed', () => {
+                if (webviewContentsByAcc.get(ownerAcc) === contents) webviewContentsByAcc.delete(ownerAcc);
+                webviewAccByWcId.delete(contents.id);
+                webviewThrottleState.delete(ownerAcc);
+            });
+        }
         try { contents.setAudioMuted(true); } catch { /* ignore */ }
 
         contents.setWindowOpenHandler(({ url }) => {
@@ -1015,6 +1215,7 @@ async function runHiddenTwitchChestClaim(acc, channel) {
             backgroundThrottling: false,
         },
     });
+    try { win.webContents.setFrameRate?.(5); } catch { /* ignore */ }
     const probe = async () => {
         if (win.isDestroyed()) return { state: 'closed' };
         try {
@@ -1256,8 +1457,8 @@ const WATCH_FOLLOW_DOM_CLICK = `(() => {
 
 async function runHiddenTwitchWatch(acc, channel, job, { watchMs, follow, onProgress }) {
     const win = new BrowserWindow({
-        width: 1100,
-        height: 720,
+        width: 480,
+        height: 360,
         show: false,
         frame: false,
         focusable: false,
@@ -1273,6 +1474,7 @@ async function runHiddenTwitchWatch(acc, channel, job, { watchMs, follow, onProg
             autoplayPolicy: 'no-user-gesture-required',
         },
     });
+    try { win.webContents.setFrameRate?.(5); } catch { /* ignore */ }
     job.win = win;
     const result = { ok: false, watchedSec: 0, following: false, followedNow: false, reason: '' };
     const probe = async () => {
@@ -1787,7 +1989,7 @@ function broadcastSoundCfg(invalidateEvent = null) {
 }
 
 function alertTick() {
-    const snaps = getAllSnapshots({ maxAgeMs: 1_000 });
+    const snaps = getAllSnapshots({ maxAgeMs: 1_000, liteOnly: true });
     const nowMs = Date.now();
     for (const acc of ACCOUNT_IDS) {
         const snap = snaps[acc];
@@ -1811,7 +2013,7 @@ function alertTick() {
         const capBand = cap?.anyDanger ? (maxCapPct >= 100 ? '100' : (maxCapPct >= 98 ? '98' : '95')) : '';
         const pityGarantido = Boolean(snap.gameIntel?.pityShiny?.garantido);
         const pityNoticeTs = Number(snap.gameIntel?.pityShiny?.notice?.ts || 0);
-        const gymBuffPct = Number(snap.gameIntel?.gyms?.activeBuffPct || 0);
+        const gymLoss = snap.gameIntel?.gyms?.lastLoss;
         const captures = Number(snap.stats?.captures || 0);
 
         const base = alertBase.get(acc);
@@ -1829,7 +2031,7 @@ function alertTick() {
                 pityGarantido,
                 pityNoticeTs,
                 notifiedEvents: new Set(),
-                gymBuffPct,
+                gymLossId: Number(gymLoss?.id || 0),
                 captures,
             });
             continue;
@@ -1910,11 +2112,12 @@ function alertTick() {
             }
         }
 
-        if (base.gymBuffPct > 0 && gymBuffPct < base.gymBuffPct) {
-            emitBell('gymLost', acc, `${nick}: bônus de ginásio caiu de ${base.gymBuffPct}% para ${gymBuffPct}%.`);
-            notifyWindows('gymLost', acc, `Ginásio perdido: Conta ${acc}`, `${nick}: bônus de ginásio caiu de ${base.gymBuffPct}% para ${gymBuffPct}%.`);
+        if (gymLoss?.id > base.gymLossId) {
+            base.gymLossId = gymLoss.id;
+            const detail = `${nick}: ${gymLoss.detail}`;
+            emitBell('gymLost', acc, detail);
+            notifyWindows('gymLost', acc, `Ginásio perdido: Conta ${acc}`, detail);
         }
-        base.gymBuffPct = gymBuffPct;
     }
     updateTrayState(snaps);
 }
@@ -2197,7 +2400,7 @@ function registerIpcHandlers() {
     ipcMain.handle('hub:jornada-link', (event, connection) => ownsJornada(event) ? jornadaPilot?.connect(connection) ?? null : null);
     ipcMain.handle('hub:jornada-refresh', (event) => ownsJornada(event) ? jornadaPilot?.refresh() ?? null : null);
     ipcMain.handle('hub:jornada-unlink', (event) => ownsJornada(event) ? jornadaPilot?.unlink() ?? null : null);
-    ipcMain.handle('hub:get-all-snapshots', () => getAllSnapshots());
+    ipcMain.handle('hub:get-all-snapshots', (_ev, opts = {}) => getAllSnapshots(opts || {}));
     ipcMain.handle('hub:get-perf', () => perf.read());
     ipcMain.handle('hub:inspect-shiny', async (_ev, { account, entry } = {}) => {
         // O shiny pode ser de qualquer conta do Hub: a que tem o Pokémon responde; senão, a conta ativa.
@@ -2239,13 +2442,20 @@ function registerIpcHandlers() {
         return [];
     });
 
+    ipcMain.handle('hub:get-sniper-catalogs', (_ev, { account } = {}) => servers.get(Number(account))?.instance?.controller?.getSniperCatalogs?.() || null);
+
     ipcMain.handle('hub:get-webview-preload', () => pathToFileURL(join(HERE, 'webview-preload.cjs')).href);
 
-    ipcMain.handle('hub:action', async (_ev, { account, action, payload = {} } = {}) => {
+    ipcMain.handle('hub:action', async (_ev, { account, action, payload = {}, snapshotScope } = {}) => {
         const acc = Number(account);
         const entry = servers.get(acc);
         if (!entry) return { ok: false, error: `Conta ${acc} nao inicializada.` };
         const { controller, port, token: apiToken } = entry.instance;
+        const snapshotsAfterAction = () => getAllSnapshots({
+            activeAccount: snapshotScope?.activeAccount ?? acc,
+            settingsAccount: snapshotScope?.settingsAccount,
+            liteOnly: snapshotScope?.liteOnly === true,
+        });
         const act = String(action || '');
         let ok = true;
 
@@ -2303,8 +2513,9 @@ function registerIpcHandlers() {
             ok = await openEmbeddedTwitchChestPopup(acc, payload.channel);
         } else if (act === 'claim-twitch-chest') {
             const res = await claimTwitchChestFromHud(acc, payload.channel);
-            refreshTrayMenu();
-            return { ...res, snapshots: getAllSnapshots() };
+            const snapshots = snapshotsAfterAction();
+            refreshTrayMenu(snapshots);
+            return { ...res, snapshots };
         } else if (act === 'refresh-vote') {
             await controller.refreshVoteStatus({ force: true });
             ok = true;
@@ -2317,13 +2528,13 @@ function registerIpcHandlers() {
         } else if (act === 'import-session') {
             const imported = controller.importSession(payload || {});
             if (!imported?.ok) {
-                return { ok: false, error: imported?.error || 'Sessão inválida', snapshots: getAllSnapshots() };
+                return { ok: false, error: imported?.error || 'Sessão inválida', snapshots: snapshotsAfterAction() };
             }
             ok = true;
         } else if (act === 'import-live-tokens') {
             const imported = controller.importLiveTokens(payload || {});
             if (!imported?.ok) {
-                return { ok: false, error: imported?.error || 'Tokens inválidos', snapshots: getAllSnapshots() };
+                return { ok: false, error: imported?.error || 'Tokens inválidos', snapshots: snapshotsAfterAction() };
             }
             ok = true;
         } else if (act === 'clear-webview-data') {
@@ -2337,8 +2548,9 @@ function registerIpcHandlers() {
             return { ok: false, error: `Acao desconhecida: ${act}` };
         }
 
-        refreshTrayMenu();
-        return { ok, snapshots: getAllSnapshots() };
+        const snapshots = snapshotsAfterAction();
+        refreshTrayMenu(snapshots);
+        return { ok, snapshots };
     });
 
     ipcMain.handle('hub:webview-attach', (_ev, { account } = {}) => {
@@ -2354,7 +2566,13 @@ function registerIpcHandlers() {
             isReady: () => Boolean(entry.attached && entry.attached.bridgeId === bridgeId && mainWindow && !mainWindow.isDestroyed()),
             send: (frame) => {
                 if (!bridge.isReady()) return false;
-                mainWindow.webContents.send('hub:webview-send', { account: acc, rawJson: JSON.stringify(frame) });
+                const rawJson = JSON.stringify(frame);
+                const wc = webviewContentsByAcc.get(acc);
+                if (wc && !wc.isDestroyed()) {
+                    wc.send('pb-direct-ws-send', rawJson);
+                    return true;
+                }
+                mainWindow.webContents.send('hub:webview-send', { account: acc, rawJson });
                 return true;
             },
             readHuntGuide: (metric) => new Promise((resolveQuery) => {
@@ -2371,7 +2589,12 @@ function registerIpcHandlers() {
                     clearTimeout(timer);
                     resolveQuery(val ?? null);
                 });
-                mainWindow.webContents.send('hub:webview-read-hunt', { account: acc, metric, queryId: qid });
+                const wc = webviewContentsByAcc.get(acc);
+                if (wc && !wc.isDestroyed()) {
+                    wc.send('pb-direct-read-hunt', { metric, queryId: qid });
+                } else {
+                    mainWindow.webContents.send('hub:webview-read-hunt', { account: acc, metric, queryId: qid });
+                }
             }),
             close: () => {
                 if (entry.attached?.bridgeId === bridgeId) {
@@ -2386,7 +2609,7 @@ function registerIpcHandlers() {
         return { ok: true, bridgeId, seedSession };
     });
 
-    ipcMain.handle('hub:webview-detach', (_ev, { account, startHeadless = false } = {}) => {
+    ipcMain.handle('hub:webview-detach', (_ev, { account, startHeadless = false, snapshotScope } = {}) => {
         const acc = Number(account);
         const entry = servers.get(acc);
         if (!entry) return { ok: false };
@@ -2398,15 +2621,29 @@ function registerIpcHandlers() {
         if (startHeadless && entry.instance.controller.getRawSession()) {
             entry.instance.controller.start();
         }
-        refreshTrayMenu();
-        return { ok: true, snapshots: getAllSnapshots() };
+        const snapshots = getAllSnapshots({
+            activeAccount: snapshotScope?.activeAccount ?? acc,
+            settingsAccount: snapshotScope?.settingsAccount,
+            liteOnly: snapshotScope?.liteOnly === true,
+        });
+        refreshTrayMenu(snapshots);
+        return { ok: true, snapshots };
     });
 
     ipcMain.on('hub:webview-ws-frame', (_ev, { account, raw } = {}) => {
         const entry = servers.get(Number(account));
         if (entry?.attached?.onFrame && typeof raw === 'string') {
+            perf.recordWsFrame();
             entry.attached.onFrame(raw);
         }
+    });
+
+    ipcMain.on('hub:webview-direct-ws-frame', (ev, raw) => {
+        const acc = webviewAccByWcId.get(ev.sender?.id);
+        if (!acc || typeof raw !== 'string') return;
+        perf.recordWsFrame();
+        const entry = servers.get(acc);
+        if (entry?.attached?.onFrame) entry.attached.onFrame(raw);
     });
 
     ipcMain.on('hub:webview-session', (_ev, { account, session: rawSess } = {}) => {
@@ -2414,6 +2651,17 @@ function registerIpcHandlers() {
         if (entry && rawSess) {
             entry.instance.controller.syncWebviewSession(rawSess);
         }
+    });
+
+    ipcMain.on('hub:webview-direct-session', (ev, rawSess) => {
+        const acc = webviewAccByWcId.get(ev.sender?.id);
+        if (!acc || !rawSess) return;
+        servers.get(acc)?.instance?.controller?.syncWebviewSession?.(rawSess);
+    });
+
+    ipcMain.on('hub:webview-visibility', (_ev, { accounts } = {}) => {
+        visibleWebviewAccounts = new Set((Array.isArray(accounts) ? accounts : []).map(Number).filter((a) => ACCOUNT_IDS.includes(a)));
+        syncWebviewThrottling();
     });
 
     ipcMain.on('hub:webview-hunt-result', (_ev, { queryId, result } = {}) => {
@@ -2528,6 +2776,65 @@ function registerIpcHandlers() {
         }
         return false;
     });
+
+    ipcMain.handle('hub:mobile-sync-state', () => getMobileSyncState());
+
+    ipcMain.handle('hub:mobile-sync-start', async () => {
+        try {
+            await startPcMobileSyncServer();
+            writeMobileSyncPrefs({ enabled: true });
+            return { ok: true, state: getMobileSyncState() };
+        } catch (err) {
+            return { ok: false, error: err?.message || 'Falha ao iniciar servidor Celular.', state: getMobileSyncState() };
+        }
+    });
+
+    ipcMain.handle('hub:mobile-sync-stop', async () => {
+        await stopPcMobileSyncServer();
+        writeMobileSyncPrefs({ enabled: false });
+        return { ok: true, state: getMobileSyncState() };
+    });
+
+    ipcMain.handle('hub:mobile-sync-regen-pin', () => {
+        mobileSyncServer?.regenerateCredentials();
+        return { ok: true, state: getMobileSyncState() };
+    });
+
+    ipcMain.handle('hub:mobile-sync-export', async (_ev, { pauseSource = false, accounts = ACCOUNT_IDS } = {}) => {
+        const targetAccounts = Array.isArray(accounts) && accounts.length ? accounts.map(Number) : ACCOUNT_IDS;
+        if (pauseSource) {
+            await releaseAccountsForMobileHandoff(targetAccounts, { pauseHeadless: true });
+        }
+        const bundle = exportSyncBundle(getControllersMap(), { source: 'pc', accounts: targetAccounts });
+        return {
+            ok: true,
+            json: JSON.stringify(bundle, null, 2),
+            bundle,
+            snapshots: getAllSnapshots(),
+        };
+    });
+
+    ipcMain.handle('hub:mobile-sync-import', async (_ev, { json, bundle, autoStart = false, overwriteConfig = true } = {}) => {
+        let parsed = bundle;
+        if (!parsed && typeof json === 'string') {
+            const trimmed = json.trim();
+            if (!trimmed) {
+                return { ok: false, error: 'Cole o JSON exportado do celular antes de importar.', snapshots: getAllSnapshots() };
+            }
+            try {
+                parsed = JSON.parse(trimmed);
+            } catch {
+                return { ok: false, error: 'JSON invalido. Verifique o texto colado.', snapshots: getAllSnapshots() };
+            }
+        }
+        const res = importSyncBundle(getControllersMap(), parsed, {
+            overwriteConfig: overwriteConfig !== false,
+            autoStart: autoStart === true,
+            log: (msg) => console.log('[mobile-sync]', msg),
+        });
+        refreshTrayMenu();
+        return { ...res, snapshots: getAllSnapshots() };
+    });
 }
 
 async function createMainWindow() {
@@ -2570,6 +2877,8 @@ async function createMainWindow() {
     const sendHubVisibility = () => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
         const onScreen = mainWindow.isVisible() && !mainWindow.isMinimized();
+        hubWindowVisible = onScreen;
+        syncWebviewThrottling();
         mainWindow.webContents.send('hub:visibility', onScreen);
     };
     for (const ev of ['minimize', 'restore', 'hide', 'show']) mainWindow.on(ev, sendHubVisibility);
@@ -2606,6 +2915,11 @@ app.on('before-quit', (ev) => {
     closeExtraWindows();
     const closing = [...servers.values()].map((entry) => entry.instance.close().catch(() => {}));
     servers.clear();
+    if (mobileSyncServer) {
+        const syncSrv = mobileSyncServer;
+        mobileSyncServer = null;
+        closing.push(syncSrv.close().catch(() => {}));
+    }
     for (const popup of actionPopups.values()) {
         try { if (!popup.isDestroyed()) popup.destroy(); } catch { /* ignore */ }
     }
@@ -2630,6 +2944,11 @@ app.whenReady().then(async () => {
     if (await bootMainSync()) return;
     updateState.mainReady = mainReadyFromState();
     await Promise.all(ACCOUNT_IDS.map((acc) => startAccountServer(acc)));
+    if (readMobileSyncPrefs().enabled) {
+        void startPcMobileSyncServer().catch((err) => {
+            console.warn('[mobile-sync] Falha ao iniciar servidor LAN:', err?.message || err);
+        });
+    }
     await loadHuntExtensionIntoPartitions();
     // Garante o /hunt mesmo para quem nunca instalou a extensão no navegador (roda em segundo plano).
     void syncHuntExtension();

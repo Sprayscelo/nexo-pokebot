@@ -48,7 +48,7 @@ export default [
                     'dirtyByAcc', 'currentUpdateState', 'BUFF_KINDS', '$', 'fmtNum', 'escapeHtml', 'pokemonSpriteUrl',
                     'resolvePokemonSpriteDex', 'setPokemonSpriteImg',
                     'selectAccount', 'setViewMode', 'setSubtab', 'sendAction', 'claimTwitchChest', 'isAccountMuted',
-                    'setAccountMuted', 'renderActiveAccountPanel', 'renderAll', 'saveConfig', 'readConfigForm',
+                    'setAccountMuted', 'renderActiveAccountPanel', 'renderAccountSettings', 'renderAccountSummary', 'renderAll', 'readConfigForm',
                     'applyConfigTo', 'applyGridLayout', 'renderGridToolbar', 'requestLivesRefresh', 'buffManagerHtml',
                 ].map((name) => [name, 'readonly'])),
             },

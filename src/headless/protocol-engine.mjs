@@ -1,5 +1,6 @@
 import { selectBestAutoBoss } from './pvp-meta.mjs';
 import { recordPvpMatch, evaluatePvpMonitor } from './pvp-monitor.mjs';
+import { evaluateTowerTeamSwap } from './tower-engine.mjs';
 
 export const DEFAULT_WS_URL = 'wss://pokeidle.io';
 export const DEFAULT_ORIGIN = 'https://pokeidle.io';
@@ -957,11 +958,14 @@ export function evaluateHeadlessTick({
     evolutionReadyList = null,
     bossRotation = null,
     liveBuffs = null,
+    towerInfo = null,
 }) {
     if (!state) return [];
     tracker.slotThrownAt ??= {};
 
     const actions = [];
+    const inTower = Boolean(state.torre);
+    const pendingTowerEntry = Boolean(tracker?.towerPendingEntry);
     const collectionMode = config.farmObjective === 'pokedex' || config.farmObjective === 'topcatch';
 
     const currentPotionIds = Array.isArray(state.automation?.potionIds)
@@ -998,7 +1002,7 @@ export function evaluateHeadlessTick({
     );
     const autoSetCooldownMs = needsPotionSync || needsCollectionControl || needsCollectionRestore ? 5_000 : 30_000;
 
-    if ((needsNativeHeal || needsPotionSync || needsCollectionControl || needsCollectionRestore) &&
+    if (!inTower && (needsNativeHeal || needsPotionSync || needsCollectionControl || needsCollectionRestore) &&
         nowMs - (tracker.lastAutoSetAt || 0) >= autoSetCooldownMs) {
         const autoPayload = { t: 'auto.set' };
         for (const campo of CAMPOS_AUTO_SET) {
@@ -1172,7 +1176,7 @@ export function evaluateHeadlessTick({
         }
     }
 
-    if (state.noCentro !== true) {
+    if (inTower || state.noCentro !== true) {
         tracker.centerHealSinceAt = 0;
     } else if (
         nowMs >= Number(state.centroLivreEm || 0) &&
@@ -1181,10 +1185,12 @@ export function evaluateHeadlessTick({
         if (!tracker.centerHealSinceAt) tracker.centerHealSinceAt = nowMs;
         tracker.lastHealAt = nowMs;
         actions.push({ t: 'centro.curar' });
-        const huntSlug = config.targetHuntSlug || tracker.lastHuntSlug;
-        const stuckInCenter = nowMs - tracker.centerHealSinceAt >= 4_000;
-        if (huntSlug && (!state.automation?.autoVoltarHunt || stuckInCenter)) {
-            actions.push({ t: 'hunt.select', slug: huntSlug });
+        if (!pendingTowerEntry && !tracker.manualCenter && config.ensureNativeAutoHeal !== false) {
+            const huntSlug = config.targetHuntSlug || tracker.lastHuntSlug;
+            const stuckInCenter = nowMs - tracker.centerHealSinceAt >= 4_000;
+            if (huntSlug && (!state.automation?.autoVoltarHunt || stuckInCenter)) {
+                actions.push({ t: 'hunt.select', slug: huntSlug });
+            }
         }
     }
 
@@ -1310,9 +1316,11 @@ export function evaluateHeadlessTick({
         actions.push({ t: 'showdown.inscrever', id: state.showdown.abertoId });
     }
 
-    // Entrada opt-in no Portal Mistico (chave 70090, fora do centro e sem mistico ativo)
+    // Entrada opt-in no Portal Mistico (chave 70090, fora do centro, sem mistico ativo e fora da Torre)
     if (
         config.autoMisticoEnter === true &&
+        !inTower &&
+        !pendingTowerEntry &&
         Number(state.items?.[70090] || 0) >= 1 &&
         !(Number(state.mistico?.prazo || 0) > nowMs) &&
         !state.noCentro &&
@@ -1322,25 +1330,30 @@ export function evaluateHeadlessTick({
         actions.push({ t: 'mistico.entrar' });
     }
 
-    // Combo pos-revive (205 devolve apenas 10% HP)
-    actions.push(...evaluatePostReviveHeal(state, config, tracker, nowMs));
-
-    // Troca sazonal automatica / autogerenciamento de equipe
-    const seasonalActions = evaluateSeasonalTeamSwap(state, catalog, config, tracker, nowMs);
-    if (seasonalActions.length > 0) {
-        actions.push(...seasonalActions);
+    // Combo pos-revive (205 devolve apenas 10% HP) e troca de equipe
+    if (inTower) {
+        actions.push(...evaluateTowerTeamSwap(state, { towerInfo, catalog, config, tracker, nowMs }));
     } else {
-        actions.push(...evaluateTeamAutoManage(state, catalog, config, tracker, nowMs));
+        actions.push(...evaluatePostReviveHeal(state, config, tracker, nowMs));
+
+        const seasonalActions = evaluateSeasonalTeamSwap(state, catalog, config, tracker, nowMs);
+        if (seasonalActions.length > 0) {
+            actions.push(...seasonalActions);
+        } else {
+            actions.push(...evaluateTeamAutoManage(state, catalog, config, tracker, nowMs));
+        }
     }
 
     // Auto-evolucao de Pokedex, Auto-Boss e Safari Inteligente
     if (Array.isArray(evolutionReadyList)) {
         actions.push(...evaluateAutoPokedexEvolve(state, evolutionReadyList, config, tracker, nowMs));
     }
-    if (bossRotation) {
-        actions.push(...evaluateAutoBossRotation(state, bossRotation, config, tracker, nowMs));
+    if (!inTower && !pendingTowerEntry) {
+        if (bossRotation) {
+            actions.push(...evaluateAutoBossRotation(state, bossRotation, config, tracker, nowMs));
+        }
+        actions.push(...evaluateAutoSafariSmart(state, liveBuffs, config, tracker, nowMs));
     }
-    actions.push(...evaluateAutoSafariSmart(state, liveBuffs, config, tracker, nowMs));
 
     return actions;
 }

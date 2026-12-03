@@ -2,6 +2,22 @@
     const choices = new WeakMap();
     const normalize = (text) => String(text ?? '').normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
 
+    function suggestions(options, query) {
+        if (!query) return options;
+        const prefix = [];
+        const contains = [];
+        for (const option of options) {
+            if (option.nameKey.startsWith(query) || option.labelKey.startsWith(query)) prefix.push(option);
+            else if (query.length > 1 && option.labelKey.includes(query)) contains.push(option);
+        }
+        return prefix.concat(contains);
+    }
+
+    function showSuggestions(input) {
+        const visible = suggestions(choices.get(input) || [], normalize(input.value));
+        input.list.replaceChildren(...visible.map((option) => new Option(option.label, option.label)));
+    }
+
     function match(input) {
         const query = normalize(input?.value);
         if (!query) return null;
@@ -11,7 +27,7 @@
         const names = options.filter((option) => option.nameKey === query);
         if (names.length === 1) return names[0];
         if (names.length > 1) return null;
-        const results = options.filter((option) => option.labelKey.includes(query));
+        const results = suggestions(options, query);
         return results.length === 1 ? results[0] : null;
     }
 
@@ -34,7 +50,10 @@
         });
         if (!choices.has(input)) {
             input.addEventListener('focus', () => input.select());
-            input.addEventListener('input', () => input.setCustomValidity(''));
+            input.addEventListener('input', () => {
+                input.setCustomValidity('');
+                showSuggestions(input);
+            });
             input.addEventListener('keydown', (event) => {
                 if (event.key === 'Enter' && !event.isComposing) {
                     const option = match(input);
@@ -43,8 +62,8 @@
             });
         }
         choices.set(input, options);
-        input.list.replaceChildren(...options.map((option) => new Option(option.label, option.label)));
         if (!editing) select(input, preferred ?? previous ?? '');
+        showSuggestions(input);
     }
 
     function value(input, report = false) {

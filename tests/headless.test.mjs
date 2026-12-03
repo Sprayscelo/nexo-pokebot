@@ -2100,6 +2100,19 @@ test('restock: escala limiar proporcional ao alvo, forca no botao manual, respei
         assert.equal(controller.getSnapshot().config.minBalls, 350);
         assert.equal(controller.getSnapshot().config.minPotions, 70);
 
+        controller.updateConfig({ minBalls: 125, minPotions: 50, minRevives: 4 });
+        controller.updateConfig({ dailyPassEnabled: true });
+        const customLimits = controller.getSnapshot().config;
+        assert.deepEqual([customLimits.minBalls, customLimits.minPotions, customLimits.minRevives], [125, 50, 4]);
+        controller.updateConfig({ minBalls: null, minPotions: null, minRevives: null });
+        const defaultLimits = controller.getSnapshot().config;
+        assert.deepEqual([defaultLimits.minBalls, defaultLimits.minPotions, defaultLimits.minRevives], [
+            350,
+            70,
+            Math.min(defaultLimits.targetRevives, Math.max(5, Math.round(defaultLimits.targetRevives * 0.35))),
+        ]);
+        controller.updateConfig({ dailyPassEnabled: false });
+
         controller.start();
         await new Promise((r) => setTimeout(r, 40));
         // Reserva de 50.000 bloqueia gold de 5.000 -> gera aviso no log no restock manual
@@ -4683,7 +4696,15 @@ test('wave2: frames recebidos, gameIntel completo, gym-lost, sessionRolls e prob
 
         hooks.onFrame(JSON.stringify({ t: 'market', aba: 'itens', resumo: { 70017: { minGold: 800 } } }));
         hooks.onFrame(JSON.stringify({ t: 'ginasio', bonusPct: 25, podios: [{ tipo: 'FIRE', pos: 1 }, { tipo: 'FLYING', pos: 2 }] }));
+        hooks.onFrame(JSON.stringify({ t: 'ginasio', cooldownAte: t0 }));
+        hooks.onFrame(JSON.stringify({ t: 'estado', estado: { guildBonusPct: 0, ginasioBonusPct: null } }));
+        const gymAfterPartialUpdate = controller.getSnapshot({ lite: true }).gameIntel.gyms;
+        assert.deepEqual(gymAfterPartialUpdate, { activeBuffPct: 25, lastLoss: null });
         hooks.onFrame(JSON.stringify({ t: 'ginasio', bonusPct: 10, podios: [{ tipo: 'FLYING', pos: 2 }] }));
+        const confirmedGymLoss = controller.getSnapshot({ lite: true }).gameIntel.gyms.lastLoss;
+        assert.match(confirmedGymLoss.detail, /25% para 10%/);
+        hooks.onFrame(JSON.stringify({ t: 'ginasio', bonusPct: 10 }));
+        assert.deepEqual(controller.getSnapshot({ lite: true }).gameIntel.gyms.lastLoss, confirmedGymLoss);
         hooks.onFrame(JSON.stringify({ t: 'raid.info', boss: 'Rayquaza', hp: 100000 }));
         hooks.onFrame(JSON.stringify({ t: 'raid.fichas', fichas: [{ nick: 'IntelW2', dano: 5000 }] }));
         hooks.onFrame(JSON.stringify({ t: 'treino.resultado', vencedor: 'Charizard', rounds: 4, resumo: 'Charizard venceu em 4 rounds' }));
@@ -4710,6 +4731,7 @@ test('wave2: frames recebidos, gameIntel completo, gym-lost, sessionRolls e prob
         assert.equal(intel.safari.bonusAddedMin, 60);
         assert.equal(intel.safari.totalDurationMin, 420);
         assert.equal(intel.gyms.recommendedType, 'FIRE');
+        assert.deepEqual(intel.gyms.lastLoss, confirmedGymLoss);
         assert.equal(intel.pvpMeta.team[0].bst, 534);
         assert.equal(intel.pvpMeta.team[0].tmElemental, true);
         assert.equal(intel.pvpMeta.team[0].tmFisico, true);
@@ -4756,5 +4778,305 @@ test('wave2: frames recebidos, gameIntel completo, gym-lost, sessionRolls e prob
         assert.equal(controller.getSnapshot({ includeHunts: false }).gameIntel.sessionRolls.total, 0);
     } finally {
         controller.stop();
+    }
+});
+
+test('troca de hunt desligada nao inicia hunt ao conectar nem tira do Centro manual, mas recupera apos morte', () => {
+    const t0 = Date.UTC(2026, 11, 2, 17, 30, 0);
+    const field = createFieldTracker();
+    const baseState = {
+        nick: 'AshCentro',
+        level: 50,
+        noCentro: true,
+        centroLivreEm: 0,
+        automation: { autoPotion: true, autoRevive: true, autoVoltarHunt: false },
+    };
+
+    // 1. evaluateHeadlessTick com ensureNativeAutoHeal=false nao envia hunt.select ao curar no Centro
+    const trackerOff = { lastHuntSlug: 'hunt-antiga' };
+    const noHealReturn = evaluateHeadlessTick({
+        state: baseState,
+        field,
+        config: { ensureNativeAutoHeal: false, restockEnabled: false, targetHuntSlug: 'hunt-antiga' },
+        tracker: trackerOff,
+        nowMs: t0,
+    });
+    assert.ok(noHealReturn.some((a) => a.t === 'centro.curar'));
+    assert.equal(noHealReturn.some((a) => a.t === 'hunt.select'), false);
+
+    // 2. evaluateHeadlessTick com tracker.manualCenter=true nao envia hunt.select nem apos 4s preso
+    const trackerManual = { manualCenter: true, lastHuntSlug: 'hunt-antiga' };
+    evaluateHeadlessTick({
+        state: baseState,
+        field,
+        config: { ensureNativeAutoHeal: true, restockEnabled: false, targetHuntSlug: 'hunt-antiga' },
+        tracker: trackerManual,
+        nowMs: t0,
+    });
+    const manualAfterWait = evaluateHeadlessTick({
+        state: baseState,
+        field,
+        config: { ensureNativeAutoHeal: true, restockEnabled: false, targetHuntSlug: 'hunt-antiga' },
+        tracker: trackerManual,
+        nowMs: t0 + 6000,
+    });
+    assert.equal(manualAfterWait.some((a) => a.t === 'hunt.select'), false);
+
+    // 3. Headless controller conectando no Centro ou em outra hunt com targetHuntSlug antigo salvo nao envia hunt.select
+    const dir = mkdtempSync(join(tmpdir(), 'pb-no-autohunt-'));
+    let nowMs = t0;
+    try {
+        const sent = [];
+        let fakeWs = null;
+        const controller = createHeadlessController({
+            cwd: dir,
+            configPath: join(dir, 'cfg.json'),
+            nowFn: () => nowMs,
+            disableHeadlessHuntGuide: true,
+            disableBrowserProfileSync: true,
+            initialConfig: {
+                targetHuntSlug: 'hunt-velha-salva',
+                huntGuideMode: 'off',
+                farmObjective: 'off',
+                ensureNativeAutoHeal: true,
+                restockEnabled: false,
+                dailyPassEnabled: false,
+                preyEnabled: false,
+                liveEnabled: false,
+            },
+            resolveSession: () => ({ nick: 'AshCentro', token: makeFakeJwt({ nick: 'AshCentro', exp: Date.now() + 3_600_000 }), provedor: 'pokeidle' }),
+            wsFactory: () => {
+                fakeWs = {
+                    readyState: 1,
+                    send(raw) { sent.push(JSON.parse(String(raw))); },
+                    close() { this.readyState = 3; },
+                };
+                return fakeWs;
+            },
+        });
+        try {
+            controller.start();
+            const sendIn = (obj) => fakeWs.onmessage?.({ data: JSON.stringify(obj) });
+            fakeWs.onopen?.();
+            // Caso A: conecta ja no Centro mesmo com targetHuntSlug antigo no config
+            sendIn({
+                t: 'welcome',
+                hunts: [{ slug: 'hunt-velha-salva', nome: 'Antiga' }, { slug: 'hunt-atual', nome: 'Atual' }],
+                estado: { cheio: true, nick: 'AshCentro', level: 50, noCentro: true, centroLivreEm: 0, huntSlug: null },
+            });
+            nowMs += 6000;
+            sendIn({ t: 'estado', estado: { noCentro: true, centroLivreEm: 0 } });
+            assert.equal(sent.some((f) => f.t === 'hunt.select'), false, 'conectar no Centro nao pode puxar hunt antiga');
+
+            // Caso B: jogador entra em hunt-atual -> reconectar ou ir manualmente ao Centro nao puxa hunt-velha-salva
+            sendIn({ t: 'estado', estado: { noCentro: false, huntSlug: 'hunt-atual' } });
+            assert.equal(sent.some((f) => f.t === 'hunt.select'), false);
+
+            // Ida manual ao Centro (goCenter) fica no Centro mesmo passando 6s
+            controller.triggerAction('center');
+            nowMs += 6000;
+            sendIn({ t: 'estado', estado: { noCentro: true, centroLivreEm: 0 } });
+            assert.equal(sent.some((f) => f.t === 'hunt.select'), false, 'ida manual ao Centro nao pode voltar sozinha');
+
+            // Caso C: volta para hunt-atual e morre em combate -> recupera voltando para hunt-atual (nao hunt-velha-salva!)
+            sendIn({ t: 'estado', estado: { noCentro: false, huntSlug: 'hunt-atual' } });
+            sendIn({ t: 'batalha', ev: [{ k: 'morte', quem: 'jogador' }] });
+            nowMs += 6000;
+            sendIn({ t: 'estado', estado: { noCentro: true, centroLivreEm: 0, automation: { autoPotion: true, autoRevive: true, autoVoltarHunt: false } } });
+            assert.ok(sent.some((f) => f.t === 'hunt.select' && f.slug === 'hunt-atual'), 'morte em combate recupera para hunt-atual');
+            assert.equal(sent.some((f) => f.t === 'hunt.select' && f.slug === 'hunt-velha-salva'), false, 'nunca deve usar hunt-velha-salva');
+        } finally {
+            controller.stop();
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('/hunt auto agenda troca durante timer de 3s e caido comum e troca direto quando o timer zera', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pokebot-guide-lock-'));
+    try {
+        const sent = [];
+        let fakeNow = 1_700_000_700_000;
+        let frame;
+        let reads = 0;
+        const controller = createHeadlessController({
+            cwd: dir,
+            configPath: join(dir, 'cfg.json'),
+            sessionPath: join(dir, 'sess.json'),
+            autoLoadSession: false,
+            disableHeadlessHuntGuide: true,
+            disableBrowserProfileSync: true,
+            disableVotePolling: true,
+            huntGuideIntervalMs: 30_000,
+            nowFn: () => fakeNow,
+            initialConfig: { huntGuideMode: 'auto', targetHuntSlug: 'atual', caidosEnabled: true, liveEnabled: false, ensureNativeAutoHeal: false, restockEnabled: false },
+            resolveSession: () => ({ nick: 'GuideLockTester' }),
+            browserBridgeFactory: async (options) => {
+                frame = options.onFrame;
+                return {
+                    close() {},
+                    isReady: () => true,
+                    send(action) { sent.push(action); return true; },
+                    readHuntGuide: async () => {
+                        reads += 1;
+                        return { slug: 'melhor', name: 'Melhor', level: 50, pokemonId: 2, pokemonLevel: 90, value: 5000, unsafe: false };
+                    },
+                };
+            },
+        });
+        const until = async (done, limitMs = 2500) => {
+            const deadline = Date.now() + limitMs;
+            while (!done() && Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+            }
+            assert.ok(done(), 'condicao esperada nao satisfeita dentro do limite');
+        };
+        try {
+            controller.attachBrowser({ waitForWelcome: true, seedSession: false });
+            await until(() => frame);
+            frame(JSON.stringify({
+                t: 'welcome',
+                hunts: [
+                    { slug: 'atual', nome: 'Atual', nivel: 30 },
+                    { slug: 'melhor', nome: 'Melhor', nivel: 50 },
+                ],
+                estado: {
+                    cheio: true,
+                    nick: 'GuideLockTester',
+                    level: 90,
+                    activeId: 2,
+                    huntSlug: 'atual',
+                    noCentro: false,
+                    servidorAgora: fakeNow,
+                    centroLivreEm: fakeNow + 3000,
+                    balls: { 1: 20 },
+                    pokemons: [{ id: 2, level: 90, hp: 100, maxHp: 100 }],
+                },
+            }));
+            // Wave ativa + caido comum no campo: mantem o lock de 3s sem travar por caido comum
+            frame(JSON.stringify({
+                t: 'campo.init',
+                slug: 'atual',
+                ts: fakeNow,
+                mobs: [
+                    { s: 's1', n: 'Zubat', speciesId: 41, nv: 20, x: true, xr: 20_000 },
+                    { s: 's2', n: 'Zubat', speciesId: 41, nv: 20, hp: 100, hpMax: 100 },
+                ],
+            }));
+
+            // Mesmo com intervalo de 30s, confirmacao rapida deve rodar em <= 1.5s e agendar a troca
+            await until(() => reads >= 2 && controller.getSnapshot({ includeHunts: false }).trainer.pendingHuntSlug === 'melhor');
+            assert.equal(sent.some((a) => a.t === 'hunt.select'), false);
+            assert.equal(sent.some((a) => a.t === 'centro.ir'), false);
+
+            // Assim que os 3 segundos acabam, troca direto para a hunt sem passar pelo Centro
+            fakeNow += 3100;
+            frame(JSON.stringify({
+                t: 'estado',
+                estado: { servidorAgora: fakeNow, centroLivreEm: fakeNow - 100 },
+            }));
+            assert.deepEqual(sent.filter((a) => a.t === 'hunt.select'), [{ t: 'hunt.select', slug: 'melhor' }]);
+            assert.equal(sent.some((a) => a.t === 'centro.ir'), false);
+            assert.equal(controller.getSnapshot({ includeHunts: false }).trainer.pendingHuntSlug, null);
+            assert.equal(controller.getSnapshot({ includeHunts: false }).config.targetHuntSlug, 'melhor');
+        } finally {
+            controller.stop();
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('ativar /hunt auto no Centro inicia a hunt recomendada, enquanto go-center manual respeita permanencia no Centro', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pokebot-guide-center-'));
+    try {
+        const sent = [];
+        let fakeNow = 1_700_000_800_000;
+        let frame;
+        let recommendedSlug = 'melhor';
+        const controller = createHeadlessController({
+            cwd: dir,
+            configPath: join(dir, 'cfg.json'),
+            sessionPath: join(dir, 'sess.json'),
+            autoLoadSession: false,
+            disableHeadlessHuntGuide: true,
+            disableBrowserProfileSync: true,
+            disableVotePolling: true,
+            huntGuideIntervalMs: 60,
+            nowFn: () => fakeNow,
+            initialConfig: { huntGuideMode: 'off', liveEnabled: false, ensureNativeAutoHeal: false, restockEnabled: false },
+            resolveSession: () => ({ nick: 'GuideCenterTester' }),
+            browserBridgeFactory: async (options) => {
+                frame = options.onFrame;
+                return {
+                    close() {},
+                    isReady: () => true,
+                    send(action) { sent.push(action); return true; },
+                    readHuntGuide: async () => ({
+                        slug: recommendedSlug,
+                        name: recommendedSlug,
+                        level: 50,
+                        pokemonId: 2,
+                        pokemonLevel: 90,
+                        value: 4000,
+                        unsafe: false,
+                    }),
+                };
+            },
+        });
+        const until = async (done, limitMs = 1500) => {
+            const deadline = Date.now() + limitMs;
+            while (!done() && Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            assert.ok(done(), 'condicao esperada nao satisfeita dentro do limite');
+        };
+        try {
+            controller.attachBrowser({ waitForWelcome: true, seedSession: false });
+            await until(() => frame);
+            frame(JSON.stringify({
+                t: 'welcome',
+                hunts: [
+                    { slug: 'melhor', nome: 'Melhor', nivel: 50 },
+                    { slug: 'outra', nome: 'Outra', nivel: 60 },
+                ],
+                estado: {
+                    cheio: true,
+                    nick: 'GuideCenterTester',
+                    level: 90,
+                    activeId: 2,
+                    huntSlug: null,
+                    noCentro: true,
+                    servidorAgora: fakeNow,
+                    centroLivreEm: 0,
+                    pokemons: [{ id: 2, level: 90, hp: 100, maxHp: 100 }],
+                },
+            }));
+            assert.equal(sent.some((a) => a.t === 'hunt.select'), false);
+
+            // Ligar /hunt auto estando parado no Centro limpa manualCenter e entra direto na hunt recomendada
+            controller.updateConfig({ huntGuideMode: 'auto' });
+            await until(() => sent.some((a) => a.t === 'hunt.select' && a.slug === 'melhor'));
+
+            // Jogador entra na hunt e depois clica manualmente em go-center -> fica no Centro mesmo com auto ativo
+            frame(JSON.stringify({
+                t: 'estado',
+                estado: { noCentro: false, huntSlug: 'melhor', servidorAgora: fakeNow, centroLivreEm: 0 },
+            }));
+            assert.equal(controller.triggerAction('go-center'), true);
+            assert.deepEqual(sent.at(-1), { t: 'centro.ir' });
+            recommendedSlug = 'outra';
+            frame(JSON.stringify({
+                t: 'estado',
+                estado: { noCentro: true, huntSlug: null, servidorAgora: fakeNow, centroLivreEm: 0 },
+            }));
+            await new Promise((resolve) => setTimeout(resolve, 220));
+            assert.equal(sent.some((a) => a.t === 'hunt.select' && a.slug === 'outra'), false, 'go-center manual deve manter conta no Centro');
+        } finally {
+            controller.stop();
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
     }
 });

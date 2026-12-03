@@ -35,12 +35,13 @@ export async function startMultiAccountDaemon(options = {}) {
             port,
             host: '127.0.0.1',
             cwd,
-            useExistingBrowser: isPrimary,
-            enableBrowserProfilePicker: true,
+            useExistingBrowser: options.useExistingBrowser !== undefined ? Boolean(options.useExistingBrowser) : isPrimary,
+            enableBrowserProfilePicker: options.enableBrowserProfilePicker !== undefined ? Boolean(options.enableBrowserProfilePicker) : true,
+            disableBrowserProfileSync: options.disableBrowserProfileSync === true,
             useEmbeddedBrowser: false,
             isolatedAccount: !isPrimary,
             autoStart: false,
-            autoLoginOnMissingSession: false,
+            autoLoginOnMissingSession: options.autoLoginOnMissingSession !== undefined ? Boolean(options.autoLoginOnMissingSession) : false,
             headlessHuntGuide: sharedHuntGuide,
         };
 
