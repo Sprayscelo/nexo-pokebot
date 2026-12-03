@@ -1272,7 +1272,14 @@ function renderGridToolbar() {
         const mb = document.querySelector(`[data-slot-act="max"][data-slot="${acc}"]`);
         if (!mb) continue;
         const on = gridState.max === acc;
-        setText(mb, on ? 'Voltar à grade' : 'Maximizar tela');
+        const pressed = String(on);
+        if (mb.getAttribute('aria-pressed') !== pressed) {
+            const label = on ? 'Voltar à grade' : 'Maximizar tela';
+            mb.title = label;
+            mb.setAttribute('aria-label', `${label} da Conta ${acc}`);
+            mb.setAttribute('aria-pressed', pressed);
+            setHtml(mb, window.nexoIcons.icon(on ? 'minimize' : 'maximize'));
+        }
         mb.classList.toggle('active-toggle', on);
     }
 }

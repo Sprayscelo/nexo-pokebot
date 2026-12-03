@@ -4376,7 +4376,8 @@ button.btn.claim-btn.claim-ready {
   font-weight: 700;
 }
 .grid-featured .wv-account-number { box-shadow: inset 0 0 0 1px var(--acc-c, var(--accent)); }
-.wv-options-trigger { flex: 0 0 28px; width: 28px; }
+.wv-options-trigger, .wv-max-toggle { flex: 0 0 28px; width: 28px; }
+:root[data-hide-grid-actions] .workspace.mode-grid .wv-bar-actions { display: none; }
 .wv-options {
   position: fixed;
   inset: auto;
@@ -5744,7 +5745,7 @@ body.is-popout .window-bar { display: none !important; }
 /* Dados de monitoramento: a área do jogo é preservada e os detalhes cedem espaço primeiro. */
 .monitor-display { position: relative; flex: 0 0 auto; }
 .monitor-display > summary { cursor: pointer; }
-.monitor-display > fieldset {
+.monitor-display-options {
   position: absolute;
   inset: calc(100% + 5px) 0 auto auto;
   z-index: 10;
@@ -5752,16 +5753,32 @@ body.is-popout .window-bar { display: none !important; }
   gap: 6px;
   min-width: max-content;
   margin: 0;
-  padding: 8px 12px 12px;
+  padding: 6px 10px 8px;
   background: var(--bg-elev);
   color: var(--text);
   border: 1px solid var(--border-hi);
   border-radius: var(--r-md);
   box-shadow: 0 8px 20px rgb(0 0 0 / 35%);
 }
-.monitor-display > fieldset legend { padding: 4px; background: var(--bg-elev); font-size: var(--fs-sm); }
+.monitor-display-options > fieldset {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0 2px 3px;
+  border: none;
+}
+.monitor-display-options legend { margin-bottom: 3px; color: var(--muted); font-size: var(--fs-sm); }
 .monitor-display label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-.app-shell:has(.mode-panel-only) .monitor-display { display: none; }
+.app-shell:has(.mode-panel-only) #monitorDisplayOptions,
+body.is-popout .monitor-display,
+.topbar[hidden], .window-bar[hidden], .window-bar-restore[hidden] { display: none; }
+.window-bar-restore {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  padding: 2px 12px;
+  background: var(--bg-elev);
+}
 
 :root[data-monitor-hidden~="poke"] :is([data-monitor-block~="poke"], .pcard-poke, .sl-account-summary > :nth-child(3)),
 :root[data-monitor-hidden~="kpis"] :is([data-monitor-block~="kpis"], .pcard-stats, .pcard-spark, .sl-account-summary > :nth-child(4), .wv-placeholder-stats > .mini-stat:not(:first-child):not(:last-child)),

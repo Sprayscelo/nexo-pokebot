@@ -10,7 +10,7 @@
 </head>
 <body>
   <div class="app-shell">
-    <header class="topbar">
+    <header class="topbar" id="hubTopbar">
       <div class="brand">
         <img src="../../assets/nexo-pokebot-icon.png" width="28" height="28" alt="Nexo PokeBot" class="brand-icon" />
         <span class="brand-title">Nexo PokeBot</span>
@@ -309,8 +309,16 @@
         </select>
       </div>
       <details class="monitor-display" id="monitorDisplay">
-        <summary class="grid-tb-btn">Exibir dados</summary>
-        <fieldset id="monitorDisplayOptions"><legend>Dados nas telas das contas</legend></fieldset>
+        <summary class="grid-tb-btn">Exibir</summary>
+        <div class="monitor-display-options">
+          <fieldset id="monitorDisplayOptions"><legend>Dados nas telas das contas</legend></fieldset>
+          <fieldset id="hubDisplayOptions">
+            <legend>Interface</legend>
+            <label><input type="checkbox" data-hub-region="actions" checked /> Botões dos cartões da Grade</label>
+            <label><input type="checkbox" data-hub-region="topbar" checked /> Barra superior</label>
+            <label><input type="checkbox" data-hub-region="windowbar" checked /> Barra de modos e layout</label>
+          </fieldset>
+        </div>
       </details>
       <div class="wb-group" id="gridHiddenWrap" data-wb="grid" hidden>
         <span class="grid-tb-label">Ocultas</span>
@@ -321,6 +329,10 @@
         <button type="button" class="grid-tb-btn" id="btnGridMuteAll" title="Silencia ou liga o som de todas as telas de jogo">Silenciar todas</button>
         <button type="button" class="grid-tb-btn" id="btnGridReset" title="Volta para 2x2, ordem 1 a 4 e todas visíveis">Restaurar</button>
       </div>
+    </div>
+
+    <div class="window-bar-restore" id="windowBarRestore" hidden>
+      <button type="button" class="grid-tb-btn" id="btnRestoreWindowBar" aria-controls="windowBar">Mostrar barra de modos e layout</button>
     </div>
 
     <div class="update-banner hidden" id="updateBanner" role="status" aria-live="polite">
@@ -1546,6 +1558,7 @@
               <span class="wv-hunt" id="slotHunt-1"></span>
             </div>
             <div class="wv-bar-actions">
+              <button type="button" class="btn sm icon-btn grid-only wv-max-toggle" data-slot-act="max" data-slot="1" title="Maximizar tela" aria-label="Maximizar tela da Conta 1" aria-pressed="false" data-icon="maximize"></button>
               <button type="button" class="btn sm primary wv-main-action" data-slot-act="primary" data-slot="1">Conectar conta</button>
               <button type="button" class="btn sm icon-btn wv-options-trigger" popovertarget="wv-options-1" aria-label="Opções da Conta 1" title="Opções da Conta 1" data-icon="more"></button>
               <div class="wv-options" id="wv-options-1" popover="auto" role="group" aria-label="Ações da Conta 1">
@@ -1557,7 +1570,6 @@
                 <button type="button" class="btn sm" data-open-settings="automation" data-settings-account="1" aria-label="Configurar Conta 1">Configurar conta</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="feature" data-slot="1" hidden>Destacar esta conta</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="focus" data-slot="1">Painel + Jogo</button>
-                <button type="button" class="btn sm grid-only" data-slot-act="max" data-slot="1">Maximizar tela</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="hide" data-slot="1">Ocultar da grade</button>
               </div>
             </div>
@@ -1586,6 +1598,7 @@
               <span class="wv-hunt" id="slotHunt-2"></span>
             </div>
             <div class="wv-bar-actions">
+              <button type="button" class="btn sm icon-btn grid-only wv-max-toggle" data-slot-act="max" data-slot="2" title="Maximizar tela" aria-label="Maximizar tela da Conta 2" aria-pressed="false" data-icon="maximize"></button>
               <button type="button" class="btn sm primary wv-main-action" data-slot-act="primary" data-slot="2">Conectar conta</button>
               <button type="button" class="btn sm icon-btn wv-options-trigger" popovertarget="wv-options-2" aria-label="Opções da Conta 2" title="Opções da Conta 2" data-icon="more"></button>
               <div class="wv-options" id="wv-options-2" popover="auto" role="group" aria-label="Ações da Conta 2">
@@ -1597,7 +1610,6 @@
                 <button type="button" class="btn sm" data-open-settings="automation" data-settings-account="2" aria-label="Configurar Conta 2">Configurar conta</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="feature" data-slot="2" hidden>Destacar esta conta</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="focus" data-slot="2">Painel + Jogo</button>
-                <button type="button" class="btn sm grid-only" data-slot-act="max" data-slot="2">Maximizar tela</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="hide" data-slot="2">Ocultar da grade</button>
               </div>
             </div>
@@ -1626,6 +1638,7 @@
               <span class="wv-hunt" id="slotHunt-3"></span>
             </div>
             <div class="wv-bar-actions">
+              <button type="button" class="btn sm icon-btn grid-only wv-max-toggle" data-slot-act="max" data-slot="3" title="Maximizar tela" aria-label="Maximizar tela da Conta 3" aria-pressed="false" data-icon="maximize"></button>
               <button type="button" class="btn sm primary wv-main-action" data-slot-act="primary" data-slot="3">Conectar conta</button>
               <button type="button" class="btn sm icon-btn wv-options-trigger" popovertarget="wv-options-3" aria-label="Opções da Conta 3" title="Opções da Conta 3" data-icon="more"></button>
               <div class="wv-options" id="wv-options-3" popover="auto" role="group" aria-label="Ações da Conta 3">
@@ -1637,7 +1650,6 @@
                 <button type="button" class="btn sm" data-open-settings="automation" data-settings-account="3" aria-label="Configurar Conta 3">Configurar conta</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="feature" data-slot="3" hidden>Destacar esta conta</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="focus" data-slot="3">Painel + Jogo</button>
-                <button type="button" class="btn sm grid-only" data-slot-act="max" data-slot="3">Maximizar tela</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="hide" data-slot="3">Ocultar da grade</button>
               </div>
             </div>
@@ -1666,6 +1678,7 @@
               <span class="wv-hunt" id="slotHunt-4"></span>
             </div>
             <div class="wv-bar-actions">
+              <button type="button" class="btn sm icon-btn grid-only wv-max-toggle" data-slot-act="max" data-slot="4" title="Maximizar tela" aria-label="Maximizar tela da Conta 4" aria-pressed="false" data-icon="maximize"></button>
               <button type="button" class="btn sm primary wv-main-action" data-slot-act="primary" data-slot="4">Conectar conta</button>
               <button type="button" class="btn sm icon-btn wv-options-trigger" popovertarget="wv-options-4" aria-label="Opções da Conta 4" title="Opções da Conta 4" data-icon="more"></button>
               <div class="wv-options" id="wv-options-4" popover="auto" role="group" aria-label="Ações da Conta 4">
@@ -1677,7 +1690,6 @@
                 <button type="button" class="btn sm" data-open-settings="automation" data-settings-account="4" aria-label="Configurar Conta 4">Configurar conta</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="feature" data-slot="4" hidden>Destacar esta conta</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="focus" data-slot="4">Painel + Jogo</button>
-                <button type="button" class="btn sm grid-only" data-slot-act="max" data-slot="4">Maximizar tela</button>
                 <button type="button" class="btn sm grid-only" data-slot-act="hide" data-slot="4">Ocultar da grade</button>
               </div>
             </div>

@@ -543,6 +543,41 @@ test('Exibir dados controla os KPIs nas telas das contas e guarda a preferência
     assert.deepEqual(JSON.parse(window.localStorage.getItem('nexo.stagePrefs')).hidden, []);
 });
 
+test('maximiza pelo cabeçalho e permite ocultar e restaurar os controles da Grade', async (t) => {
+    const { window, element, click, change } = await mountHub(t);
+    await click('[data-view="grid"]');
+    const maxSelector = '#wv-slot-2 [data-slot-act="max"]';
+    const max = element(maxSelector);
+    assert.equal(max.closest('.wv-options'), null);
+    await click(maxSelector);
+    assert.equal(max.getAttribute('aria-pressed'), 'true');
+    assert.ok(element('#wv-slot-1').classList.contains('grid-hidden'));
+    await click(maxSelector);
+    assert.equal(max.getAttribute('aria-pressed'), 'false');
+    assert.ok(!element('#wv-slot-1').classList.contains('grid-hidden'));
+
+    await click('#monitorDisplay summary');
+    await change('[data-hub-region="actions"]', false);
+    assert.ok(window.document.documentElement.hasAttribute('data-hide-grid-actions'));
+    await change('[data-hub-region="topbar"]', false);
+    assert.ok(element('#hubTopbar').hidden);
+    await change('[data-hub-region="windowbar"]', false);
+    assert.ok(element('#windowBar').hidden);
+    assert.ok(!element('#windowBarRestore').hidden);
+    assert.equal(window.document.activeElement, element('#btnRestoreWindowBar'));
+    assert.deepEqual(JSON.parse(window.localStorage.getItem('nexo.hiddenInterface')), ['actions', 'topbar', 'windowbar']);
+
+    await click('#btnRestoreWindowBar');
+    assert.ok(!element('#windowBar').hidden);
+    assert.ok(element('#windowBarRestore').hidden);
+    assert.equal(window.document.activeElement, element('#monitorDisplay summary'));
+    await click('#monitorDisplay summary');
+    await change('[data-hub-region="topbar"]', true);
+    await change('[data-hub-region="actions"]', true);
+    assert.ok(!element('#hubTopbar').hidden);
+    assert.ok(!window.document.documentElement.hasAttribute('data-hide-grid-actions'));
+});
+
 test('a faixa compacta de PvP aparece e some com a fila mesmo quando o PR fica igual', async (t) => {
     const accounts = savedAccounts();
     accounts[1].gameIntel = { pvpMeta: { rankIntel: { pr: 1759, inQueue: false }, monitor: { rankLabel: 'diamante', queued: false } } };

@@ -269,10 +269,48 @@
         for (const acc of ACCOUNTS) applyStagePrefs(acc);
     }
 
+    function wireInterfaceVisibility(menu) {
+        const options = $('hubDisplayOptions');
+        const topbar = $('hubTopbar');
+        const windowBar = $('windowBar');
+        const restore = $('windowBarRestore');
+        const stored = LS.get('nexo.hiddenInterface', []);
+        const hidden = new Set(Array.isArray(stored) ? stored : []);
+        function sync() {
+            topbar.hidden = hidden.has('topbar');
+            windowBar.hidden = hidden.has('windowbar');
+            restore.hidden = !windowBar.hidden;
+            document.documentElement.toggleAttribute('data-hide-grid-actions', hidden.has('actions'));
+            for (const input of options.querySelectorAll('[data-hub-region]')) {
+                input.checked = !hidden.has(input.dataset.hubRegion);
+            }
+        }
+        options.addEventListener('change', (event) => {
+            const { checked, dataset: { hubRegion } } = event.target;
+            if (!hubRegion) return;
+            if (checked) hidden.delete(hubRegion);
+            else hidden.add(hubRegion);
+            LS.set('nexo.hiddenInterface', [...hidden]);
+            sync();
+            if (windowBar.hidden) {
+                menu.open = false;
+                $('btnRestoreWindowBar').focus();
+            }
+        });
+        $('btnRestoreWindowBar').addEventListener('click', () => {
+            hidden.delete('windowbar');
+            LS.set('nexo.hiddenInterface', [...hidden]);
+            sync();
+            menu.querySelector('summary').focus();
+        });
+        sync();
+    }
+
     function wireMonitorVisibility() {
         const menu = $('monitorDisplay');
         const options = $('monitorDisplayOptions');
         if (!menu || !options) return;
+        wireInterfaceVisibility(menu);
         for (const [id, label] of MONITOR_SECTIONS) {
             const row = document.createElement('label');
             const checkbox = document.createElement('input');
@@ -3276,7 +3314,7 @@
     // ===== ligação dos controles =====
     function wire() {
         if (POPOUT) setupPopout();
-        wireMonitorVisibility();
+        else wireMonitorVisibility();
         installTips();
         document.addEventListener('keydown', onKey);
         document.addEventListener('click', (ev) => {
