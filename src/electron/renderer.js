@@ -1235,7 +1235,10 @@ function wireAccountTabDrag() {
 
 function renderGridToolbar() {
     document.querySelectorAll('[data-grid-layout]').forEach((b) => {
-        b.classList.toggle('active', b.dataset.gridLayout === gridState.layout);
+        const active = b.dataset.gridLayout === gridState.layout;
+        b.classList.toggle('active', active);
+        if (b.getAttribute('aria-pressed') !== String(active)) b.setAttribute('aria-pressed', String(active));
+        if (active) setText($('gridLayoutName'), b.textContent.trim());
     });
     const wrap = $('gridHiddenWrap');
     const chips = $('gridHiddenChips');
@@ -1330,6 +1333,7 @@ const PANEL_CARD_HTML = `
     <span class="pcard-badge"></span>
   </header>
   <div class="pcard-warn" hidden></div>
+  <div class="pcard-overview">
   <div class="pcard-poke">
     <div class="pcard-sprite">?</div>
     <div class="pcard-poke-info">
@@ -1339,6 +1343,7 @@ const PANEL_CARD_HTML = `
     </div>
   </div>
   <dl class="pcard-stats"></dl>
+  </div>
   <div class="pcard-drops"></div>
   <div class="pcard-actions">
     <button type="button" class="btn sm" data-pc-act="run"></button>

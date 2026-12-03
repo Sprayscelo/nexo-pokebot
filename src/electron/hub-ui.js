@@ -2557,15 +2557,15 @@
                     ['Capturas', `${fmtNum(st.captures)}${capPctStr !== '-' ? ` (${capPctStr})` : ''}`, ''],
                     ['Shinies', fmtNum(st.shiniesCaptured), ''],
                 ];
-                const kpisHtml = `<dl class="wv-sum-kpis" data-monitor-block="kpis">${compactTiles.map(([k, v, cls]) =>
-                    `<div${cls ? ` class="${cls}"` : ''}><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd></div>`
+                const curves = graphs ? [
+                    sparkSvg(list.map((point) => point.xpRate), 'xp'),
+                    sparkSvg(list.map((point) => point.goldRate), profitH < 0 ? 'neg' : 'gold'),
+                ] : [];
+                const kpisHtml = `<dl class="wv-sum-kpis compact-metrics" data-monitor-block="kpis">${compactTiles.map(([k, v, cls], index) =>
+                    `<div${cls ? ` class="${cls}"` : ''}><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}${curves[index] || ''}</dd></div>`
                 ).join('')}</dl>`;
                 const metaHtml = `<div class="wv-sum-compact-meta" data-monitor-block="kpis">Abates: <b>${fmtNum(st.kills)}</b> · Ativo: <b data-sum-uptime>${uptimeTxt}</b></div>`;
-                const sparkHtml = graphs ? `<div class="wv-sum-spark" data-monitor-block="graphs kpis">
-                  <span>${IC('zap')}XP/h</span>${sparkSvg(list.map((p) => p.xpRate), 'xp')}
-                  <span>${IC('coins')}Lucro/h</span>${sparkSvg(list.map((p) => p.goldRate), 'gold')}
-                </div>` : '';
-                box.innerHTML = `<div class="monitor-summary">${pokeHtml}${kpisHtml}${metaHtml}${sparkHtml}</div>`;
+                box.innerHTML = `<div class="monitor-summary">${pokeHtml}${kpisHtml}${metaHtml}</div>`;
                 continue;
             }
 
@@ -2628,12 +2628,28 @@
     }
 
     // ===== ganchos chamados pelo renderer =====
+    function setPokemonHabitat(el, pokemon) {
+        if (!el) return;
+        const dex = pokemon ? resolvePokemonSpriteDex(pokemon.speciesId, pokemon.name, pokemon.spriteDex) : 0;
+        let habitat = '';
+        if (pokemon) {
+            if ([1, 2, 3, 152, 153, 154, 252, 253, 254, 387, 388, 389].includes(dex)) habitat = 'meadow';
+            else if ([4, 5, 6, 155, 156, 157, 255, 256, 257, 390, 391, 392].includes(dex)) habitat = 'embers';
+            else if ([7, 8, 9, 158, 159, 160, 258, 259, 260, 393, 394, 395].includes(dex)) habitat = 'tide';
+            else habitat = 'night';
+        }
+        if (el.dataset.habitat !== habitat) el.dataset.habitat = habitat;
+    }
     function applyAccountColors() {
         const ni = window.nexoIcons;
         if (!ni?.accountAccent) return;
         ni.applyAccountAccent(activeAccount);
         for (const acc of ACCOUNTS) {
             const c = ni.accountAccent(acc);
+            const pokemon = snapshots[acc]?.activePokemon;
+            setPokemonHabitat($(`wv-slot-${acc}`), pokemon);
+            setPokemonHabitat(document.querySelector(`.pcard[data-acc="${acc}"]`), pokemon);
+            if (acc === activeAccount) setPokemonHabitat($('pokeSprite')?.parentElement, pokemon);
             for (const el of document.querySelectorAll(`[data-acc="${acc}"], [data-pop-acc="${acc}"], #wv-slot-${acc}`)) {
                 if (el.dataset.accColor !== c) el.dataset.accColor = c;
             }
@@ -3313,6 +3329,14 @@
 
     // ===== ligação dos controles =====
     function wire() {
+        const habitatStyle = $('habitatStyle');
+        if (habitatStyle) {
+            habitatStyle.value = document.documentElement.dataset.habitatStyle;
+            habitatStyle.addEventListener('change', () => {
+                document.documentElement.dataset.habitatStyle = habitatStyle.value;
+                try { localStorage.setItem('nexo.habitatStyle', habitatStyle.value); } catch { /* armazenamento indisponível */ }
+            });
+        }
         if (POPOUT) setupPopout();
         else wireMonitorVisibility();
         installTips();

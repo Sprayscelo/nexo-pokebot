@@ -140,6 +140,13 @@
                 <button type="button" class="swatch theme-sw" data-theme-pick="floresta" role="radio" title="Tema Floresta" aria-label="Tema Floresta">Floresta</button>
                 <button type="button" class="swatch theme-sw" data-theme-pick="cobre" role="radio" title="Tema Cobre" aria-label="Tema Cobre">Cobre</button>
               </div>
+              <label class="habitat-setting">Cenário do Pokémon
+                <select id="habitatStyle">
+                  <option value="off">Desempenho · sem cenário</option>
+                  <option value="still">Ilustrado · cenário estático</option>
+                  <option value="animated">Animado · cenário com partículas</option>
+                </select>
+              </label>
             </div>
             <div class="menu-sec hidden" id="settingsAccent">
               <div class="menu-label accent-acc-label">Cor da <b id="accentAccName">Conta 1</b><button type="button" class="link-btn" id="btnAccentAll" title="Aplica esta cor a todas as contas">Usar em todas</button></div>
@@ -283,20 +290,29 @@
         <button type="button" class="grid-tb-btn" data-split-dock="right" title="Sidebar à direita">Direita</button>
         <button type="button" class="grid-tb-btn" data-split-dock="hidden" title="Remover sidebar no modo Painel + Jogo">Remover</button>
       </div>
-      <div class="wb-group" data-wb="grid" role="group" aria-label="Layout da grade">
-        <span class="grid-tb-label">Layout</span>
+      <div class="wb-group" data-wb="grid">
+        <button type="button" class="grid-tb-btn layout-trigger" popovertarget="gridLayoutMenu" data-icon="layout">Layout <b id="gridLayoutName">2x2</b></button>
+      </div>
+      <div id="gridLayoutMenu" class="layout-menu" popover="auto" role="group" aria-label="Organizar grade">
+      <div class="layout-choices" role="group" aria-label="Layout da grade">
         <button type="button" class="grid-tb-btn" data-grid-layout="2x2" title="Quatro telas iguais">2x2</button>
         <button type="button" class="grid-tb-btn" data-grid-layout="focus" title="A conta selecionada fica em destaque e as outras ficam ao lado">Destaque 1+3</button>
         <button type="button" class="grid-tb-btn" data-grid-layout="cols" title="Todas lado a lado">Colunas</button>
         <button type="button" class="grid-tb-btn" data-grid-layout="rows" title="Todas empilhadas">Linhas</button>
       </div>
-      <div class="wb-group" data-wb="grid" role="group" aria-label="Sidebar de resumo em todas as telas">
-        <span class="grid-tb-label" title="Onde fica o resumo de cada tela. Cada conta ainda pode mudar o seu no próprio resumo.">Resumo</span>
+      <div class="layout-summary" role="group" aria-label="Posição do resumo">
+        <span class="layout-caption">Posição do resumo</span>
         <button type="button" class="grid-tb-btn" data-grid-summary="right" title="Resumo à direita em todas as contas (cada conta pode mudar no próprio resumo)">Direita</button>
         <button type="button" class="grid-tb-btn" data-grid-summary="left" title="Resumo à esquerda em todas as contas">Esquerda</button>
         <button type="button" class="grid-tb-btn" data-grid-summary="bottom" title="Resumo embaixo do jogo em todas as contas">Embaixo</button>
         <button type="button" class="grid-tb-btn" data-grid-summary="off" title="Esconde o resumo em todas as contas (o jogo ocupa a tela toda)">Ocultar</button>
+      </div>
+      <div class="layout-density">
+        <label for="btnGridSummaryDensity">Detalhes do resumo</label>
         <button type="button" class="grid-tb-btn" id="btnGridSummaryDensity" title="Alternar entre visão resumida e completa em todas as contas">Resumido</button>
+      </div>
+      <span class="grid-tb-hint" id="gridHint"></span>
+      <button type="button" class="grid-tb-btn" id="btnGridReset" title="Volta para 2x2, ordem 1 a 4 e todas visíveis">Restaurar grade padrão</button>
       </div>
       <div class="wb-group" role="group" aria-label="Ordem das contas">
         <span class="grid-tb-label">Ordem</span>
@@ -325,10 +341,8 @@
         <span class="grid-tb-label">Ocultas</span>
         <span class="grid-tb-chips" id="gridHiddenChips"></span>
       </div>
-      <span class="grid-tb-hint wb-hint" id="gridHint" data-wb="grid">Arraste a barra de uma tela para trocar de lugar</span>
       <div class="wb-group wb-end" data-wb="grid">
         <button type="button" class="grid-tb-btn" id="btnGridMuteAll" title="Silencia ou liga o som de todas as telas de jogo">Silenciar todas</button>
-        <button type="button" class="grid-tb-btn" id="btnGridReset" title="Volta para 2x2, ordem 1 a 4 e todas visíveis">Restaurar</button>
       </div>
     </div>
 

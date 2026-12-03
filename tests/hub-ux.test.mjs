@@ -119,6 +119,23 @@ async function mountHub(t, initialSnapshots = savedAccounts()) {
     return { window, element, click, change, waitFor, calls, snapshots, actionReplies, soundWrites };
 }
 
+test('cenários acompanham o Pokémon de cada conta e a preferência de animação é salva', async (t) => {
+    const accounts = savedAccounts();
+    for (const [index, dex] of [4, 3, 9, 25].entries()) {
+        accounts[index + 1].activePokemon = { speciesId: dex, spriteDex: dex };
+    }
+    const { window, element, change } = await mountHub(t, accounts);
+    for (const [index, habitat] of ['embers', 'meadow', 'tide', 'night'].entries()) {
+        assert.equal(element(`#wv-slot-${index + 1}`).dataset.habitat, habitat);
+    }
+    assert.equal(element('#habitatStyle').value, 'still');
+    for (const mode of ['animated', 'off']) {
+        await change('#habitatStyle', mode);
+        assert.equal(window.document.documentElement.dataset.habitatStyle, mode);
+        assert.equal(window.localStorage.getItem('nexo.habitatStyle'), mode);
+    }
+});
+
 test('os quatro modos preservam o jogo e só a confirmação do Eco inicia Headless', async (t) => {
     const { window, element, click, change, calls } = await mountHub(t);
     await click('.acc-tab[data-acc="2"]');

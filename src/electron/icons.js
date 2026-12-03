@@ -9,6 +9,8 @@
         try { return localStorage.getItem(k) || fallback; } catch { return fallback; }
     };
     const theme = read('nexo.theme', 'marinho');
+    const habitatStyle = read('nexo.habitatStyle', 'still');
+    root.dataset.habitatStyle = ['off', 'animated'].includes(habitatStyle) ? habitatStyle : 'still';
     const accent = read('nexo.accent', 'azul');
     if (THEMES.includes(theme) && theme !== 'marinho') root.dataset.theme = theme;
 
