@@ -35,7 +35,7 @@ const ACCOUNT_IDS = [1, 2, 3, 4];
 app.setName('Nexo PokeBot');
 app.setAppUserModelId('com.nexo.pokebot');
 app.setPath('userData', join(DATA_ROOT, '.pokebot-hub-data'));
-app.commandLine.appendSwitch('disk-cache-size', String(32 * 1024 * 1024));
+app.commandLine.appendSwitch('disk-cache-size', String(256 * 1024 * 1024));
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaRouter');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
@@ -685,20 +685,35 @@ const perf = createPerfSampler({
 // reaproveita o que já foi montado; ações do usuário chamam sem argumento e recebem dado fresco.
 let snapshotsCache = null;
 let snapshotsCacheAt = 0;
-function getAllSnapshots({ maxAgeMs = 0 } = {}) {
+let snapshotsCacheActive = null;
+function getAllSnapshots({ maxAgeMs = 0, activeAccount = null } = {}) {
     const now = Date.now();
-    if (maxAgeMs > 0 && snapshotsCache && now - snapshotsCacheAt < maxAgeMs) return snapshotsCache;
-    snapshotsCache = perf.measureSnapshots(buildAllSnapshots);
+    const targetActive = activeAccount == null ? null : Number(activeAccount);
+    if (
+        maxAgeMs > 0
+        && snapshotsCache
+        && now - snapshotsCacheAt < maxAgeMs
+        && (targetActive == null || snapshotsCacheActive === targetActive)
+    ) {
+        return snapshotsCache;
+    }
+    snapshotsCache = perf.measureSnapshots(() => buildAllSnapshots({ activeAccount: targetActive }));
     snapshotsCacheAt = Date.now();
+    snapshotsCacheActive = targetActive;
     return snapshotsCache;
 }
 
-function buildAllSnapshots() {
+function buildAllSnapshots({ activeAccount = null } = {}) {
     const out = {};
     for (const acc of ACCOUNT_IDS) {
         const entry = servers.get(acc);
         if (!entry) continue;
-        const snap = entry.instance.controller.getSnapshot({ includeHunts: false, advisorLists: false });
+        const snap = entry.instance.controller.getSnapshot({
+            includeHunts: false,
+            advisorLists: false,
+            includeCatalogs: false,
+            lite: activeAccount != null && acc !== Number(activeAccount),
+        });
         out[acc] = {
             ...snap,
             account: acc,
@@ -865,6 +880,23 @@ function setupTray() {
     }
 }
 
+const webviewContentsByAcc = new Map();
+const webviewAccByWcId = new Map();
+const webviewThrottleState = new Map();
+let visibleWebviewAccounts = new Set();
+let hubWindowVisible = true;
+
+function syncWebviewThrottling() {
+    for (const [acc, wc] of webviewContentsByAcc) {
+        if (!wc || wc.isDestroyed()) continue;
+        const hidden = !hubWindowVisible || !visibleWebviewAccounts.has(acc);
+        if (webviewThrottleState.get(acc) === hidden) continue;
+        webviewThrottleState.set(acc, hidden);
+        try { wc.setFrameRate?.(hidden ? 12 : 60); } catch { /* ignore */ }
+        try { wc.send('pb-direct-throttle', { hidden }); } catch { /* ignore */ }
+    }
+}
+
 function registerWebviewSecurity() {
     const preloadPath = join(HERE, 'webview-preload.cjs');
 
@@ -904,6 +936,28 @@ function registerWebviewSecurity() {
         });
 
         if (contents.getType() !== 'webview') return;
+        let ownerAcc = 0;
+        for (const acc of ACCOUNT_IDS) {
+            if (contents.session === session.fromPartition(`persist:conta${acc}`)) {
+                ownerAcc = acc;
+                break;
+            }
+        }
+        if (ownerAcc) {
+            webviewContentsByAcc.set(ownerAcc, contents);
+            webviewAccByWcId.set(contents.id, ownerAcc);
+            webviewThrottleState.delete(ownerAcc);
+            syncWebviewThrottling();
+            contents.on('dom-ready', () => {
+                webviewThrottleState.delete(ownerAcc);
+                syncWebviewThrottling();
+            });
+            contents.once('destroyed', () => {
+                if (webviewContentsByAcc.get(ownerAcc) === contents) webviewContentsByAcc.delete(ownerAcc);
+                webviewAccByWcId.delete(contents.id);
+                webviewThrottleState.delete(ownerAcc);
+            });
+        }
         try { contents.setAudioMuted(true); } catch { /* ignore */ }
 
         contents.setWindowOpenHandler(({ url }) => {
@@ -1157,6 +1211,7 @@ async function runHiddenTwitchChestClaim(acc, channel) {
             backgroundThrottling: false,
         },
     });
+    try { win.webContents.setFrameRate?.(5); } catch { /* ignore */ }
     const probe = async () => {
         if (win.isDestroyed()) return { state: 'closed' };
         try {
@@ -1398,8 +1453,8 @@ const WATCH_FOLLOW_DOM_CLICK = `(() => {
 
 async function runHiddenTwitchWatch(acc, channel, job, { watchMs, follow, onProgress }) {
     const win = new BrowserWindow({
-        width: 1100,
-        height: 720,
+        width: 480,
+        height: 360,
         show: false,
         frame: false,
         focusable: false,
@@ -1415,6 +1470,7 @@ async function runHiddenTwitchWatch(acc, channel, job, { watchMs, follow, onProg
             autoplayPolicy: 'no-user-gesture-required',
         },
     });
+    try { win.webContents.setFrameRate?.(5); } catch { /* ignore */ }
     job.win = win;
     const result = { ok: false, watchedSec: 0, following: false, followedNow: false, reason: '' };
     const probe = async () => {
@@ -2306,7 +2362,7 @@ const DIRECT_CONTROLLER_ACTIONS = new Set([
 ]);
 
 function registerIpcHandlers() {
-    ipcMain.handle('hub:get-all-snapshots', () => getAllSnapshots());
+    ipcMain.handle('hub:get-all-snapshots', (_ev, opts = {}) => getAllSnapshots(opts || {}));
     ipcMain.handle('hub:get-perf', () => perf.read());
     ipcMain.handle('hub:inspect-shiny', async (_ev, { account, entry } = {}) => {
         // O shiny pode ser de qualquer conta do Hub: a que tem o Pokémon responde; senão, a conta ativa.
@@ -2347,6 +2403,8 @@ function registerIpcHandlers() {
         }
         return [];
     });
+
+    ipcMain.handle('hub:get-sniper-catalogs', (_ev, { account } = {}) => servers.get(Number(account))?.instance?.controller?.getSniperCatalogs?.() || null);
 
     ipcMain.handle('hub:get-webview-preload', () => pathToFileURL(join(HERE, 'webview-preload.cjs')).href);
 
@@ -2463,7 +2521,13 @@ function registerIpcHandlers() {
             isReady: () => Boolean(entry.attached && entry.attached.bridgeId === bridgeId && mainWindow && !mainWindow.isDestroyed()),
             send: (frame) => {
                 if (!bridge.isReady()) return false;
-                mainWindow.webContents.send('hub:webview-send', { account: acc, rawJson: JSON.stringify(frame) });
+                const rawJson = JSON.stringify(frame);
+                const wc = webviewContentsByAcc.get(acc);
+                if (wc && !wc.isDestroyed()) {
+                    wc.send('pb-direct-ws-send', rawJson);
+                    return true;
+                }
+                mainWindow.webContents.send('hub:webview-send', { account: acc, rawJson });
                 return true;
             },
             readHuntGuide: (metric) => new Promise((resolveQuery) => {
@@ -2480,7 +2544,12 @@ function registerIpcHandlers() {
                     clearTimeout(timer);
                     resolveQuery(val ?? null);
                 });
-                mainWindow.webContents.send('hub:webview-read-hunt', { account: acc, metric, queryId: qid });
+                const wc = webviewContentsByAcc.get(acc);
+                if (wc && !wc.isDestroyed()) {
+                    wc.send('pb-direct-read-hunt', { metric, queryId: qid });
+                } else {
+                    mainWindow.webContents.send('hub:webview-read-hunt', { account: acc, metric, queryId: qid });
+                }
             }),
             close: () => {
                 if (entry.attached?.bridgeId === bridgeId) {
@@ -2514,8 +2583,17 @@ function registerIpcHandlers() {
     ipcMain.on('hub:webview-ws-frame', (_ev, { account, raw } = {}) => {
         const entry = servers.get(Number(account));
         if (entry?.attached?.onFrame && typeof raw === 'string') {
+            perf.recordWsFrame();
             entry.attached.onFrame(raw);
         }
+    });
+
+    ipcMain.on('hub:webview-direct-ws-frame', (ev, raw) => {
+        const acc = webviewAccByWcId.get(ev.sender?.id);
+        if (!acc || typeof raw !== 'string') return;
+        perf.recordWsFrame();
+        const entry = servers.get(acc);
+        if (entry?.attached?.onFrame) entry.attached.onFrame(raw);
     });
 
     ipcMain.on('hub:webview-session', (_ev, { account, session: rawSess } = {}) => {
@@ -2523,6 +2601,17 @@ function registerIpcHandlers() {
         if (entry && rawSess) {
             entry.instance.controller.syncWebviewSession(rawSess);
         }
+    });
+
+    ipcMain.on('hub:webview-direct-session', (ev, rawSess) => {
+        const acc = webviewAccByWcId.get(ev.sender?.id);
+        if (!acc || !rawSess) return;
+        servers.get(acc)?.instance?.controller?.syncWebviewSession?.(rawSess);
+    });
+
+    ipcMain.on('hub:webview-visibility', (_ev, { accounts } = {}) => {
+        visibleWebviewAccounts = new Set((Array.isArray(accounts) ? accounts : []).map(Number).filter((a) => ACCOUNT_IDS.includes(a)));
+        syncWebviewThrottling();
     });
 
     ipcMain.on('hub:webview-hunt-result', (_ev, { queryId, result } = {}) => {
@@ -2738,6 +2827,8 @@ async function createMainWindow() {
     const sendHubVisibility = () => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
         const onScreen = mainWindow.isVisible() && !mainWindow.isMinimized();
+        hubWindowVisible = onScreen;
+        syncWebviewThrottling();
         mainWindow.webContents.send('hub:visibility', onScreen);
     };
     for (const ev of ['minimize', 'restore', 'hide', 'show']) mainWindow.on(ev, sendHubVisibility);

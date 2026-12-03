@@ -2,17 +2,19 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('pokeHub', {
-    getAllSnapshots: () => ipcRenderer.invoke('hub:get-all-snapshots'),
+    getAllSnapshots: (opts) => ipcRenderer.invoke('hub:get-all-snapshots', opts || {}),
     getPerf: () => ipcRenderer.invoke('hub:get-perf'),
     getAdvisor: (account) => ipcRenderer.invoke('hub:get-advisor', { account }),
     inspectShiny: (account, entry) => ipcRenderer.invoke('hub:inspect-shiny', { account, entry }),
     getHunts: (account) => ipcRenderer.invoke('hub:get-hunts', { account }),
+    getSniperCatalogs: (account) => ipcRenderer.invoke('hub:get-sniper-catalogs', { account }),
     getWebviewPreload: () => ipcRenderer.invoke('hub:get-webview-preload'),
     action: (account, action, payload) => ipcRenderer.invoke('hub:action', { account, action, payload }),
     attachWebview: (account) => ipcRenderer.invoke('hub:webview-attach', { account }),
     detachWebview: (account, opts) => ipcRenderer.invoke('hub:webview-detach', { account, ...(opts || {}) }),
     sendWsFrame: (account, raw) => ipcRenderer.send('hub:webview-ws-frame', { account, raw }),
     syncWebviewSession: (account, session) => ipcRenderer.send('hub:webview-session', { account, session }),
+    setVisibleWebviews: (accounts) => ipcRenderer.send('hub:webview-visibility', { accounts }),
     replyHuntResult: (queryId, result) => ipcRenderer.send('hub:webview-hunt-result', { queryId, result }),
     minimizeToTray: () => ipcRenderer.invoke('hub:window-minimize-tray'),
     setAwake: (enabled) => ipcRenderer.invoke('hub:awake-set', Boolean(enabled)),

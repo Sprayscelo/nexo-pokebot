@@ -275,10 +275,31 @@ const PK_XP_PROBE_JS = `(() => {
   const w = bar.querySelector('.fill')?.style?.width;
   return w && w.endsWith('%') ? { cur: 0, max: 0, pct: parseFloat(w) } : null;
 })()`;
+let lastVisibleWvSig = '';
+function getVisibleWebviewAccounts() {
+    if (!hubOnScreen || document.hidden || viewMode === 'panel-only' || viewMode === 'panels-grid') return [];
+    if (viewMode === 'grid') {
+        return [...webviews.keys()].filter((acc) => !$(`wv-slot-${acc}`)?.classList.contains('grid-hidden'));
+    }
+    return webviews.has(activeAccount) ? [activeAccount] : [];
+}
+function syncVisibleWebviews() {
+    const list = getVisibleWebviewAccounts();
+    const sig = list.join(',');
+    if (sig === lastVisibleWvSig) return;
+    lastVisibleWvSig = sig;
+    if (typeof window.pokeHub?.setVisibleWebviews === 'function') {
+        window.pokeHub.setVisibleWebviews(list);
+    }
+}
+
 const pokemonXpInFlight = new Set();
 function pollPokemonXp() {
-    for (const [acc, wv] of webviews) {
-        if (!wv.__ready || pokemonXpInFlight.has(wv)) continue;
+    if (!hubOnScreen || document.hidden) return;
+    const visibleAccs = getVisibleWebviewAccounts();
+    for (const acc of visibleAccs) {
+        const wv = webviews.get(acc);
+        if (!wv || !wv.__ready || pokemonXpInFlight.has(wv)) continue;
         pokemonXpInFlight.add(wv);
         wv.executeJavaScript(PK_XP_PROBE_JS).then((r) => {
             if (webviews.get(acc) !== wv) return;
@@ -354,9 +375,11 @@ async function openEmbeddedForAccount(acc) {
         if (ev.isMainFrame && ev.errorCode !== -3) wv.__failedSince = Date.now();
     });
     wv.addEventListener('ipc-message', (ev) => {
-        if (ev.channel === 'pb-ws-frame' && typeof ev.args?.[0] === 'string') {
+        if (ev.channel === 'pb-ws-frame' || ev.channel === 'pb-ws-alive') {
             if (wv.__openSince) { wv.__openSince = null; wv.__stuckReloads = 0; }
-            window.pokeHub.sendWsFrame(acc, ev.args[0]);
+            if (ev.channel === 'pb-ws-frame' && typeof ev.args?.[0] === 'string') {
+                window.pokeHub.sendWsFrame(acc, ev.args[0]);
+            }
         } else if (ev.channel === 'pb-session' && ev.args?.[0]) {
             window.pokeHub.syncWebviewSession(acc, ev.args[0]);
         } else if (ev.channel === 'pb-game-eco') {
@@ -380,6 +403,7 @@ async function openEmbeddedForAccount(acc) {
     }
     updateAudioIndicators(acc);
     applySummaryLayout();
+    syncVisibleWebviews();
     await pollSnapshots();
 }
 
@@ -397,6 +421,7 @@ async function closeEmbeddedForAccount(acc, { startHeadless = false } = {}) {
     audioState.delete(acc);
     updateAudioIndicators(acc);
     applySummaryLayout();
+    syncVisibleWebviews();
     const ph = $(`wv-ph-${acc}`);
     if (ph) ph.hidden = false;
     if (res?.snapshots) {
@@ -1984,6 +2009,7 @@ function setViewMode(mode) {
     applySummaryLayout();
     renderGridToolbar();
     renderPanelsGrid();
+    syncVisibleWebviews();
     hubHook('afterViewMode', mode);
     if (mode === 'split' || mode === 'panel-only') scheduleSubtabRender();
 }
@@ -3010,6 +3036,37 @@ function wireAuctionCard() {
     $('auctionStop')?.addEventListener('click', () => void run('auction-stop'));
 }
 
+const sniperCatalogsByAcc = {};
+const sniperCatalogsInFlight = new Set();
+
+function getSniperCatalogs(acc) {
+    const sn = snapshots[acc]?.sniper;
+    const cached = sniperCatalogsByAcc[acc];
+    return {
+        marketItems: Array.isArray(sn?.marketItems) ? sn.marketItems : (cached?.marketItems || []),
+        marketSpecies: Array.isArray(sn?.marketSpecies) ? sn.marketSpecies : (cached?.marketSpecies || []),
+    };
+}
+
+async function ensureSniperCatalogs(acc, catalogVersion) {
+    if (typeof window.pokeHub?.getSniperCatalogs !== 'function' || !catalogVersion || sniperCatalogsInFlight.has(acc)) return;
+    if (sniperCatalogsByAcc[acc]?.catalogVersion === catalogVersion) return;
+    sniperCatalogsInFlight.add(acc);
+    try {
+        const res = await window.pokeHub.getSniperCatalogs(acc);
+        if (res && Array.isArray(res.marketItems) && Array.isArray(res.marketSpecies)) {
+            sniperCatalogsByAcc[acc] = {
+                catalogVersion: res.catalogVersion || catalogVersion,
+                marketItems: res.marketItems,
+                marketSpecies: res.marketSpecies,
+            };
+            if (acc === activeAccount && snapshots[acc]) renderSniperCard(snapshots[acc]);
+        }
+    } catch { /* ignore */ } finally {
+        sniperCatalogsInFlight.delete(acc);
+    }
+}
+
 function renderSniperCard(data) {
     const sn = data?.sniper;
     const cfg = data?.config || {};
@@ -3028,8 +3085,10 @@ function renderSniperCard(data) {
     const moEl = $('cSniperMinOrbs');
     if (moEl && document.activeElement !== moEl) moEl.value = String(cfg.sniperMinOrbsReserve ?? 0);
 
-    const catList = Array.isArray(sn.marketItems) ? sn.marketItems : [];
-    const spList = Array.isArray(sn.marketSpecies) ? sn.marketSpecies : [];
+    if (!Array.isArray(sn.marketItems) && sn.catalogVersion) {
+        void ensureSniperCatalogs(activeAccount, sn.catalogVersion);
+    }
+    const { marketItems: catList, marketSpecies: spList } = getSniperCatalogs(activeAccount);
     for (const [id, entries] of [['sniperItemInput', catList], ['sniperPokeInput', spList]]) {
         const input = $(id);
         const sig = `${activeAccount}:${entries.length}`;
@@ -6251,7 +6310,18 @@ async function refreshPerfPanel() {
         rows.push({ key, value: Math.round(v * 10) / 10, budget, ok: v <= budget });
     }
     const wv = perf.cpu?.Webview;
-    const info = `${wv != null ? `Jogos embutidos: ${wv}% de CPU somados · ` : ''}pior atraso: ${Math.round(perf.lagMaxMs || 0)} ms`;
+    const mem = perf.memory || null;
+    const wsRate = perf.wsFramesPerSec;
+    const parts = [];
+    if (wv != null) parts.push(`Jogos embutidos: ${wv}% CPU`);
+    if (mem?.Total != null) {
+        parts.push(
+            `RAM total: ${Math.round(mem.Total)} MB (Hub ${Math.round(mem.Hub || 0)} · Jogos ${Math.round(mem.Webview || 0)} · GPU ${Math.round(mem.GPU || 0)} · Main ${Math.round(mem.Browser || 0)})`
+        );
+    }
+    if (wsRate != null) parts.push(`WS: ${wsRate}/s`);
+    parts.push(`pior atraso: ${Math.round(perf.lagMaxMs || 0)} ms`);
+    const info = parts.join(' · ');
     const body = perfPanel.querySelector('.perf-rows');
     setHtml(body, rows.map((r) => `<tr class="${r.ok ? 'ok' : 'over'}"><td>${escapeHtml(PERF_LABELS[r.key]?.[0] || r.key)}</td>` +
         `<td>${r.value}${PERF_LABELS[r.key]?.[1] || ''}</td><td>até ${r.budget}${PERF_LABELS[r.key]?.[1] || ''}</td><td>${r.ok ? 'ok' : 'acima'}</td></tr>`).join(''));
@@ -6324,6 +6394,7 @@ function renderAllInner() {
     renderPanelsGrid();
     if (viewMode === 'grid') renderGridToolbar();
     if (viewMode !== 'grid' || $('automationSettings')?.open) renderActiveAccountPanel();
+    syncVisibleWebviews();
     hubHook('afterRender');
 }
 
@@ -6338,7 +6409,7 @@ async function pollSnapshots() {
     if (pollInFlight) return;
     pollInFlight = true;
     try {
-        snapshots = await window.pokeHub.getAllSnapshots();
+        snapshots = await window.pokeHub.getAllSnapshots({ activeAccount });
         processActivityToasts(snapshots);
         if (!hubOnScreen) {
             const now = Date.now();
@@ -6771,7 +6842,7 @@ function wireEvents() {
                 showToast({ kind: 'warn', title: 'Sniper Pokémon', text: 'O máximo de treino deve ser maior ou igual ao mínimo.' });
                 return;
             }
-            const speciesList = snapshots[activeAccount]?.sniper?.marketSpecies || [];
+            const speciesList = getSniperCatalogs(activeAccount).marketSpecies;
             let speciesId = 0;
             let speciesName = '';
             if (rawSp) {
@@ -6810,7 +6881,7 @@ function wireEvents() {
 
         const rawText = String($('sniperItemInput')?.value || '').trim();
         if (!rawText) return;
-        const cat = snapshots[activeAccount]?.sniper?.marketItems || [];
+        const cat = getSniperCatalogs(activeAccount).marketItems;
         const idMatch = rawText.match(/#(\d+)\)?$/) || rawText.match(/^(\d+)$/);
         let found = idMatch ? cat.find((it) => Number(it.id) === Number(idMatch[1])) : null;
         if (!found) {
@@ -7377,7 +7448,7 @@ function wireEvents() {
         void runGameAction('oferenda-protected', {}, 'Oferenda Protegidos');
     });
     $('btnEscapeRope')?.addEventListener('click', () => {
-        const cat = snapshots[activeAccount]?.sniper?.marketItems || [];
+        const cat = getSniperCatalogs(activeAccount).marketItems;
         const rope = cat.find((it) => /escape\s*rope|corda\s*de\s*fuga/i.test(String(it?.name || '')));
         void runGameAction('use-item', rope?.id ? { itemId: Number(rope.id), name: rope.name } : { name: 'Escape Rope' }, 'Escape Rope');
     });
@@ -7595,6 +7666,7 @@ function wireEvents() {
     }
 
     document.addEventListener('visibilitychange', () => {
+        syncVisibleWebviews();
         if (!document.hidden) {
             void pollSnapshots();
         }
@@ -7602,6 +7674,7 @@ function wireEvents() {
     window.pokeHub.onHubVisibility?.((onScreen) => {
         const wasHidden = !hubOnScreen;
         hubOnScreen = onScreen;
+        syncVisibleWebviews();
         if (onScreen && wasHidden) void pollSnapshots();
     });
 }

@@ -44,6 +44,24 @@ export function cpuByType(metrics, { hubPid = 0 } = {}) {
     return out;
 }
 
+/** Memoria (workingSetSize em MB) somada por tipo de processo a partir de app.getAppMetrics(). */
+export function memoryByType(metrics, { hubPid = 0 } = {}) {
+    const raw = {};
+    let total = 0;
+    for (const m of metrics || []) {
+        const key = m.type === 'Tab' ? (hubPid && m.pid === hubPid ? 'Hub' : 'Webview') : m.type;
+        const mb = Number(m.memory?.workingSetSize || 0) / 1024;
+        raw[key] = (raw[key] || 0) + mb;
+        total += mb;
+    }
+    const out = {};
+    for (const [key, val] of Object.entries(raw)) {
+        out[key] = Math.round(val * 10) / 10;
+    }
+    out.Total = Math.round(total * 10) / 10;
+    return out;
+}
+
 /** Marca cada métrica como ok ou acima da meta. */
 export function rateAgainstBudgets(values, budgets = PERF_BUDGETS) {
     const rows = [];
@@ -63,6 +81,9 @@ export function createPerfSampler({ getMetrics = () => [], getHubPid = () => 0, 
     const lag = createRing(240);
     const snapMs = createRing(120);
     const snapKb = createRing(30);
+    const WS_WINDOW_MS = 5000;
+    const wsFrames = [];
+    let wsHead = 0;
     let expected = now() + 500;
     let calls = 0;
     const timer = setInterval(() => {
@@ -71,6 +92,23 @@ export function createPerfSampler({ getMetrics = () => [], getHubPid = () => 0, 
         expected = t + 500;
     }, 500);
     timer.unref?.();
+
+    const pruneWsFrames = (t) => {
+        const cutoff = t - WS_WINDOW_MS;
+        while (wsHead < wsFrames.length && wsFrames[wsHead] < cutoff) {
+            wsHead++;
+        }
+        if (wsHead > 256 && wsHead * 2 >= wsFrames.length) {
+            wsFrames.splice(0, wsHead);
+            wsHead = 0;
+        }
+    };
+
+    const recordWsFrame = () => {
+        const t = now();
+        wsFrames.push(t);
+        pruneWsFrames(t);
+    };
 
     /** Envolve a montagem dos snapshots: mede o tempo sempre e o tamanho a cada 20 chamadas. */
     const measureSnapshots = (build) => {
@@ -86,11 +124,18 @@ export function createPerfSampler({ getMetrics = () => [], getHubPid = () => 0, 
     };
 
     const read = () => {
-        const cpu = cpuByType(getMetrics(), { hubPid: getHubPid() });
+        const metrics = getMetrics();
+        const hubPid = getHubPid();
+        const cpu = cpuByType(metrics, { hubPid });
+        const memory = memoryByType(metrics, { hubPid });
+        pruneWsFrames(now());
+        const wsFramesPerSec = Math.round(((wsFrames.length - wsHead) / (WS_WINDOW_MS / 1000)) * 10) / 10;
         const lagVals = lag.values();
         return {
             at: Date.now(),
             cpu,
+            memory,
+            wsFramesPerSec,
             values: {
                 gpuCpuPct: cpu.GPU ?? null,
                 mainCpuPct: cpu.Browser ?? null,
@@ -104,5 +149,5 @@ export function createPerfSampler({ getMetrics = () => [], getHubPid = () => 0, 
         };
     };
 
-    return { measureSnapshots, read, stop: () => clearInterval(timer) };
+    return { measureSnapshots, recordWsFrame, read, stop: () => clearInterval(timer) };
 }

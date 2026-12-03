@@ -7486,7 +7486,31 @@ export function createHeadlessController(options = {}) {
         return value;
     };
 
-    const getSnapshot = ({ includeHunts = true, advisorLists = true } = {}) => {
+    // Lista estática de espécies (catálogo + o que a conta tem): ordenar ~1000 nomes com localeCompare
+    // a cada snapshot era desperdício. Mesmo tamanho de catálogo e de lista = mesma lista.
+    const getMemoizedMarketSpecies = (state) => memoDerived(
+        'marketSpecies',
+        `${Object.keys(catalog.pokemonNames || {}).length}|${(state?.pokemons || []).length}`,
+        () => {
+            const speciesById = new Map();
+            for (const [idStr, nm] of Object.entries(catalog.pokemonNames || {})) {
+                const idNum = Number(idStr);
+                if (Number.isInteger(idNum) && idNum > 0 && nm) speciesById.set(idNum, String(nm));
+            }
+            for (const p of state?.pokemons || []) {
+                const spId = Number(p?.speciesId ?? p?.pokeId ?? 0);
+                const nm = p?.nome || p?.name;
+                if (Number.isInteger(spId) && spId > 0 && nm && !speciesById.has(spId)) {
+                    speciesById.set(spId, String(nm));
+                }
+            }
+            return [...speciesById.entries()]
+                .map(([id, name]) => ({ id, name }))
+                .sort((a, b) => a.name.localeCompare(b.name));
+        },
+    );
+
+    const getSnapshot = ({ includeHunts = true, advisorLists = true, includeCatalogs = true, lite = false } = {}) => {
         const now = nowFn();
         const state = merger.getState();
         const currentSlug = state?.huntSlug || tracker.lastHuntSlug || null;
@@ -7576,7 +7600,11 @@ export function createHeadlessController(options = {}) {
             : (config.browserProfile && activeExistingProfile?.id ? activeExistingProfile.id : (config.browserProfile || ''));
 
         const travadosSet = new Set((Array.isArray(state?.automation?.pokemonTravado) ? state.automation.pokemonTravado : []).map(String));
-        const capStatus = computeCapStatus(state?.pokemons || [], travadosSet);
+        const capStatus = memoDerived(
+            'capStatus',
+            `${(state?.pokemons || []).length}|${travadosSet.size}|${state?.activeId ?? ''}|${Number(state?.level || 0)}`,
+            () => computeCapStatus(state?.pokemons || [], travadosSet),
+        );
         const capIntel = {
             ...capStatus,
             max: 3000,
@@ -7598,13 +7626,17 @@ export function createHeadlessController(options = {}) {
 
         const serverNowSnap = now + serverClockOffsetMs;
         const weeklySetSnap = getEffectiveWeeklyCaughtSet();
-        const colSummary = computeCollectionSummary({
-            hunts: catalog.huntsList,
-            trainerLevel: Number(state?.level || 0),
-            pokedex: state?.pokedex || null,
-            weeklyCaughtSet: weeklySetSnap,
-            extraPokedexKeys: optimisticPokedexKeys,
-        });
+        const colSummary = memoDerived(
+            'colSummary',
+            `${catalog.huntsList.length}|${Number(state?.level || 0)}|${Object.keys(state?.pokedex || {}).length}|${weeklySetSnap?.size || 0}|${optimisticPokedexKeys.size}`,
+            () => computeCollectionSummary({
+                hunts: catalog.huntsList,
+                trainerLevel: Number(state?.level || 0),
+                pokedex: state?.pokedex || null,
+                weeklyCaughtSet: weeklySetSnap,
+                extraPokedexKeys: optimisticPokedexKeys,
+            }),
+        );
         const tcWindow = getTopCatchWeekWindow(topCatchState.week || state?.topCatch?.s || null, serverNowSnap);
         const tcCount = Math.max(topCatchState.count, topCatchState.keys.size);
         const tcMilestone = getTopCatchMilestoneProgress(tcCount, topCatchState.paidMilestone);
@@ -7658,27 +7690,33 @@ export function createHeadlessController(options = {}) {
             catalog,
         });
         const locRank = { equipe: 0, colecao: 1, depot: 2 };
-        const availablePokemons = (state?.pokemons || [])
-            .filter((p) => p && p.id != null)
-            .map((p) => {
-                const spId = Number(p.speciesId || 0) || null;
-                const nm = p.apelido || p.nome || p.name || (spId != null ? catalog.pokemonNames?.[spId] : '') || `#${p.id}`;
-                const loc = getPokemonLocation(p, state);
-                return {
-                    id: p.id,
-                    speciesId: spId,
-                    spriteDex: resolvePokemonSpriteDex(spId, nm, catalog.pokemonDexByName) || null,
-                    name: nm,
-                    level: Number(p.level ?? p.nivel ?? 1) || 1,
-                    shiny: Boolean(p.shiny),
-                    location: loc,
-                    hasExpShare: Number(p.heldItemId) === XP_SHARE_HELD_ID,
-                    inHouse: xpTrainerPlan.summary.queue.some((q) => String(q.pokemonId) === String(p.id) && q.inHouse),
-                    isActive: state?.activeId != null && String(state.activeId) === String(p.id),
-                };
-            })
-            .sort((a, b) => (locRank[a.location] - locRank[b.location]) || (b.level - a.level) || a.name.localeCompare(b.name))
-            .slice(0, 150);
+        const availablePokemons = lite
+            ? []
+            : memoDerived(
+                'availablePokemons',
+                `${(state?.pokemons || []).length}|${state?.activeId ?? ''}|${xpTrainerPlan.summary.queue.map((q) => `${q.pokemonId}:${q.inHouse ? 1 : 0}`).join(',')}|${Object.keys(catalog.pokemonNames || {}).length}`,
+                () => (state?.pokemons || [])
+                    .filter((p) => p && p.id != null)
+                    .map((p) => {
+                        const spId = Number(p.speciesId || 0) || null;
+                        const nm = p.apelido || p.nome || p.name || (spId != null ? catalog.pokemonNames?.[spId] : '') || `#${p.id}`;
+                        const loc = getPokemonLocation(p, state);
+                        return {
+                            id: p.id,
+                            speciesId: spId,
+                            spriteDex: resolvePokemonSpriteDex(spId, nm, catalog.pokemonDexByName) || null,
+                            name: nm,
+                            level: Number(p.level ?? p.nivel ?? 1) || 1,
+                            shiny: Boolean(p.shiny),
+                            location: loc,
+                            hasExpShare: Number(p.heldItemId) === XP_SHARE_HELD_ID,
+                            inHouse: xpTrainerPlan.summary.queue.some((q) => String(q.pokemonId) === String(p.id) && q.inHouse),
+                            isActive: state?.activeId != null && String(state.activeId) === String(p.id),
+                        };
+                    })
+                    .sort((a, b) => (locRank[a.location] - locRank[b.location]) || (b.level - a.level) || a.name.localeCompare(b.name))
+                    .slice(0, 150),
+            );
 
         const pendingByRule = sniperPendingQtyByRule();
         const enrichedSniperRules = (config.sniperRules || []).map((r) => {
@@ -7693,29 +7731,8 @@ export function createHeadlessController(options = {}) {
             return { ...r, currentMinPrice, avgPrice, pendingQty: pendingByRule.get(r.id) || 0 };
         });
 
-        // Lista estática de espécies (catálogo + o que a conta tem): ordenar ~1000 nomes com localeCompare
-        // a cada snapshot era desperdício. Mesmo tamanho de catálogo e de lista = mesma lista.
-        const marketSpecies = memoDerived(
-            'marketSpecies',
-            `${Object.keys(catalog.pokemonNames || {}).length}|${(state?.pokemons || []).length}`,
-            () => {
-                const speciesById = new Map();
-                for (const [idStr, nm] of Object.entries(catalog.pokemonNames || {})) {
-                    const idNum = Number(idStr);
-                    if (Number.isInteger(idNum) && idNum > 0 && nm) speciesById.set(idNum, String(nm));
-                }
-                for (const p of state?.pokemons || []) {
-                    const spId = Number(p?.speciesId ?? p?.pokeId ?? 0);
-                    const nm = p?.nome || p?.name;
-                    if (Number.isInteger(spId) && spId > 0 && nm && !speciesById.has(spId)) {
-                        speciesById.set(spId, String(nm));
-                    }
-                }
-                return [...speciesById.entries()]
-                    .map(([id, name]) => ({ id, name }))
-                    .sort((a, b) => a.name.localeCompare(b.name));
-            },
-        );
+        const marketSpeciesList = getMemoizedMarketSpecies(state);
+        const catalogVersion = `${(catalog.marketItems || []).length}:${marketSpeciesList.length}`;
 
         // Intel de jogo consolidada (Fase 1)
         const seasonalWin = getSeasonalTypeWindow(serverNowSnap);
@@ -7746,23 +7763,30 @@ export function createHeadlessController(options = {}) {
 
         const bestiaryRaw = state?.bestiario && typeof state.bestiario === 'object' ? state.bestiario : {};
         const killsPerMinSnap = mins > 0 ? stats.kills / mins : 0;
-        let bestiaryPctTotal = 0;
-        const bestiarySpecies = [];
-        for (const [rawId, val] of Object.entries(bestiaryRaw)) {
-            const kills = typeof val === 'object' && val !== null
-                ? Number(val.abates ?? val.kills ?? val.count ?? val.c ?? 0)
-                : Number(val || 0);
-            const prog = bestiaryProgress(kills, killsPerMinSnap);
-            bestiaryPctTotal += prog.bonusPct;
-            const spId = Number(rawId) || null;
-            const nm = (spId != null ? catalog.pokemonNames?.[spId] : '') || val?.nome || val?.name || `#${rawId}`;
-            bestiarySpecies.push({ speciesId: spId, name: nm, ...prog });
-        }
-        bestiarySpecies.sort((a, b) => {
-            const aRem = a.next ? a.killsRemaining : Infinity;
-            const bRem = b.next ? b.killsRemaining : Infinity;
-            return (aRem - bRem) || (b.kills - a.kills);
-        });
+        const { bestiarySpecies, bestiaryPctTotal } = memoDerived(
+            'bestiary',
+            `${Object.keys(bestiaryRaw).length}|${stats.kills}|${Math.round(killsPerMinSnap * 10)}`,
+            () => {
+                let pctTotal = 0;
+                const species = [];
+                for (const [rawId, val] of Object.entries(bestiaryRaw)) {
+                    const kills = typeof val === 'object' && val !== null
+                        ? Number(val.abates ?? val.kills ?? val.count ?? val.c ?? 0)
+                        : Number(val || 0);
+                    const prog = bestiaryProgress(kills, killsPerMinSnap);
+                    pctTotal += prog.bonusPct;
+                    const spId = Number(rawId) || null;
+                    const nm = (spId != null ? catalog.pokemonNames?.[spId] : '') || val?.nome || val?.name || `#${rawId}`;
+                    species.push({ speciesId: spId, name: nm, ...prog });
+                }
+                species.sort((a, b) => {
+                    const aRem = a.next ? a.killsRemaining : Infinity;
+                    const bRem = b.next ? b.killsRemaining : Infinity;
+                    return (aRem - bRem) || (b.kills - a.kills);
+                });
+                return { bestiarySpecies: species, bestiaryPctTotal: pctTotal };
+            },
+        );
 
         const bossRotation = buildBossRotation(state, serverNowSnap);
 
@@ -7831,7 +7855,13 @@ export function createHeadlessController(options = {}) {
         const bikeFragCount = Number(state?.items?.[70013] || 0);
         const houseFragCount = Number(state?.items?.[70019] || state?.items?.fragCasa || 0);
 
-        const evolutionDexReady = buildEvolutionReadyList(state);
+        const evolutionDexReady = lite
+            ? []
+            : memoDerived(
+                'evolutionDexReady',
+                `${(state?.pokemons || []).length}|${Object.keys(state?.pokedex || {}).length}|${Object.keys(state?.items || {}).length}`,
+                () => buildEvolutionReadyList(state),
+            );
 
         const teamPokes = (state?.pokemons || []).filter((p) => p && p.slot != null);
         // Sugestões derivadas da lista inteira de Pokémon (time PvP, formações, raid): ~35 ms com 3000
@@ -7877,39 +7907,45 @@ export function createHeadlessController(options = {}) {
         const rawOwnListings = ownListings.length > 0
             ? ownListings
             : (Array.isArray(state?.meusAnuncios) ? state.meusAnuncios : []);
-        const marketFloorFn = (listing) => {
-            if (!listing) return null;
-            if (listing.floorPrice != null || listing.piso != null) {
-                return Number(listing.floorPrice ?? listing.piso);
-            }
-            const cur = String(listing.moeda ?? listing.currency ?? 'gold').toLowerCase() === 'orb' ? 'orb' : 'gold';
-            const itemId = listing.itemId ?? listing.idItem ?? null;
-            if (itemId != null) {
-                const sum = marketSummary?.[itemId] || marketSummary?.[String(itemId)] || null;
-                if (sum) {
-                    const floor = cur === 'orb' ? sum.minOrb : sum.minGold;
-                    if (Number.isFinite(Number(floor)) && Number(floor) > 0) return Number(floor);
-                }
-            }
-            return null;
-        };
-        const ownListingsAnalysis = analyzeOwnListingsUndercut(rawOwnListings, marketFloorFn);
-        const enrichedOwnListings = ownListingsAnalysis.listings.map((analyzed, idx) => {
-            const orig = rawOwnListings[idx] || {};
-            return {
-                ...analyzed,
-                name: orig.nome ?? orig.name ?? orig.descricao ?? (orig.itemId != null ? (catalog.itemNames?.[orig.itemId] || advisorItemNames?.[orig.itemId] || `Item #${orig.itemId}`) : (orig.speciesId != null ? (catalog.pokemonNames?.[orig.speciesId] || `#${orig.speciesId}`) : `Anuncio #${analyzed.id ?? idx}`)),
-                speciesId: orig.speciesId ?? orig.pokeId ?? null,
-                itemId: orig.itemId ?? orig.idItem ?? null,
-                qty: Number(orig.qtd ?? orig.qty ?? 1) || 1,
-                expiresAt: orig.expiraEm ?? orig.expiresAt ?? orig.ate ?? null,
-            };
-        });
-        const ownListingsIntel = {
-            ...ownListingsAnalysis,
-            listings: enrichedOwnListings,
-            undercutListings: enrichedOwnListings.filter((l) => l.undercut),
-        };
+        const ownListingsIntel = memoDerived(
+            'ownListingsIntel',
+            `${rawOwnListings.length}|${rawOwnListings[0]?.id ?? ''}|${rawOwnListings[0]?.preco ?? rawOwnListings[0]?.price ?? ''}|${Object.keys(marketSummary || {}).length}|${Object.keys(catalog.itemNames || {}).length}`,
+            () => {
+                const marketFloorFn = (listing) => {
+                    if (!listing) return null;
+                    if (listing.floorPrice != null || listing.piso != null) {
+                        return Number(listing.floorPrice ?? listing.piso);
+                    }
+                    const cur = String(listing.moeda ?? listing.currency ?? 'gold').toLowerCase() === 'orb' ? 'orb' : 'gold';
+                    const itemId = listing.itemId ?? listing.idItem ?? null;
+                    if (itemId != null) {
+                        const sum = marketSummary?.[itemId] || marketSummary?.[String(itemId)] || null;
+                        if (sum) {
+                            const floor = cur === 'orb' ? sum.minOrb : sum.minGold;
+                            if (Number.isFinite(Number(floor)) && Number(floor) > 0) return Number(floor);
+                        }
+                    }
+                    return null;
+                };
+                const ownListingsAnalysis = analyzeOwnListingsUndercut(rawOwnListings, marketFloorFn);
+                const enrichedOwnListings = ownListingsAnalysis.listings.map((analyzed, idx) => {
+                    const orig = rawOwnListings[idx] || {};
+                    return {
+                        ...analyzed,
+                        name: orig.nome ?? orig.name ?? orig.descricao ?? (orig.itemId != null ? (catalog.itemNames?.[orig.itemId] || advisorItemNames?.[orig.itemId] || `Item #${orig.itemId}`) : (orig.speciesId != null ? (catalog.pokemonNames?.[orig.speciesId] || `#${orig.speciesId}`) : `Anuncio #${analyzed.id ?? idx}`)),
+                        speciesId: orig.speciesId ?? orig.pokeId ?? null,
+                        itemId: orig.itemId ?? orig.idItem ?? null,
+                        qty: Number(orig.qtd ?? orig.qty ?? 1) || 1,
+                        expiresAt: orig.expiraEm ?? orig.expiresAt ?? orig.ate ?? null,
+                    };
+                });
+                return {
+                    ...ownListingsAnalysis,
+                    listings: enrichedOwnListings,
+                    undercutListings: enrichedOwnListings.filter((l) => l.undercut),
+                };
+            },
+        );
 
         const liveSnap = liveBridge.getLivesSnapshot?.() || null;
         const probGuide = computeAccountProbGuide({
@@ -8106,7 +8142,7 @@ export function createHeadlessController(options = {}) {
                 inOutland,
             },
             bestiary: {
-                species: bestiarySpecies.slice(0, 50),
+                species: lite ? [] : bestiarySpecies.slice(0, 50),
                 nextPctTotal: Math.round(bestiaryPctTotal * 100) / 100,
             },
             bossRotation,
@@ -8217,7 +8253,7 @@ export function createHeadlessController(options = {}) {
                 suggestedTeam: memoDerived('raidTeam', derivedSig, () => selectBestRaidTeam(state?.pokemons || [], advisorSpecies?.byId)),
             },
             guildRaid: computeGuildRaidIntel((guildRaidState || state?.guild) ? { ...(state?.guild || {}), ...(guildRaidState || {}) } : null, serverNowSnap),
-            ownListings: ownListingsIntel,
+            ownListings: lite ? { ...ownListingsIntel, listings: [], undercutListings: [] } : ownListingsIntel,
             wikiEconomy: wikiEconomyState,
             probGuide,
             sessionRolls: summarizeSessionRolls(sessionCapturedRolls),
@@ -8282,8 +8318,9 @@ export function createHeadlessController(options = {}) {
                 orbs: Number(state?.orbs || 0),
                 rules: enrichedSniperRules,
                 recentHits: sniperRecentHits,
-                marketItems: catalog.marketItems || [],
-                marketSpecies,
+                catalogVersion,
+                marketItems: includeCatalogs ? (catalog.marketItems || []) : undefined,
+                marketSpecies: includeCatalogs ? marketSpeciesList : undefined,
             },
             advisor: advisorLists ? buildAdvisorSnapshot(state) : buildAdvisorLite(state),
             session: session ? {
@@ -8407,7 +8444,7 @@ export function createHeadlessController(options = {}) {
             })(),
             hunts: includeHunts ? catalog.huntsList : undefined,
             huntsCount: catalog.huntsList.length,
-            logs: [...logs],
+            logs: lite ? (logs.length > 40 ? logs.slice(-40) : [...logs]) : [...logs],
             recentShinies: [...recentShinies],
             ownShinies: [...ownShinies],
             missedShinies: [...missedShinies],
@@ -8544,6 +8581,16 @@ export function createHeadlessController(options = {}) {
         importLiveTokens,
         getHunts: () => catalog.huntsList,
         getSnapshot,
+        getSniperCatalogs: () => {
+            const state = merger.getState();
+            const marketSpecies = getMemoizedMarketSpecies(state);
+            const marketItems = catalog.marketItems || [];
+            return {
+                catalogVersion: `${marketItems.length}:${marketSpecies.length}`,
+                marketItems,
+                marketSpecies,
+            };
+        },
         getAdvisor: () => buildAdvisorSnapshot(merger.getState()),
         inspectShiny,
         stop,
