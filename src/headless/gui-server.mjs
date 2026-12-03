@@ -2722,8 +2722,14 @@ export function createHeadlessController(options = {}) {
                 ...discoverBrowserUserDataDirs({ cwd, homeDir: homedir() }),
             ]),
         ]);
-    const getAvailableBrowserProfiles = () => {
+    let browserProfilesCache = null;
+    let browserProfilesCacheAt = 0;
+    const BROWSER_PROFILES_TTL_MS = 60_000;
+    const getAvailableBrowserProfiles = ({ force = false } = {}) => {
         if (!allowBrowserProfiles || installedBrowsers.length === 0) return [];
+        if (!force && browserProfilesCache && nowFn() - browserProfilesCacheAt < BROWSER_PROFILES_TTL_MS) {
+            return browserProfilesCache;
+        }
         const roots = getBrowserUserDataRoots();
         const out = [];
         for (const br of installedBrowsers) {
@@ -2738,6 +2744,8 @@ export function createHeadlessController(options = {}) {
                 });
             }
         }
+        browserProfilesCache = out;
+        browserProfilesCacheAt = nowFn();
         return out;
     };
     const savedConfig = loadSavedConfig(configPath);
@@ -3739,9 +3747,10 @@ export function createHeadlessController(options = {}) {
     let guildRaidState = null;
     let lastCsvExport = null;
     const sessionCapturedRolls = [];
-    let prevGymPodiumCount = 0;
-    let prevGymBuffPct = 0;
-    let gymLastLostAt = 0;
+    let prevGymPodiumCount = null;
+    let prevGymBuffPct = null;
+    let gymLossSequence = 0;
+    let gymLastLoss = null;
     let towerLigada = false;
     let towerInfo = null;
     let towerRanking = null;
@@ -3761,25 +3770,21 @@ export function createHeadlessController(options = {}) {
         }
     };
 
-    const getGymMetrics = (st) => {
-        const rawPodiums = gymState?.podios ?? gymState?.podiums ?? st?.ginasiosPodio ?? st?.podio ?? st?.ginasios ?? [];
-        const podiumCount = Array.isArray(rawPodiums)
-            ? rawPodiums.length
-            : (rawPodiums && typeof rawPodiums === 'object' ? Object.keys(rawPodiums).length : 0);
-        const buffPct = Number(gymState?.bonusPct ?? gymState?.buffPct ?? st?.ginasioBonusPct ?? 0) || 0;
-        return { podiumCount, buffPct };
-    };
-
-    const checkGymPodiumLoss = (st, ts) => {
-        const { podiumCount, buffPct } = getGymMetrics(st);
-        if ((prevGymPodiumCount > 0 && podiumCount < prevGymPodiumCount) || (prevGymBuffPct > 0 && buffPct < prevGymBuffPct)) {
-            gymLastLostAt = ts;
-            pushLog('warn', `Ginasio: podio perdido (${prevGymPodiumCount} -> ${podiumCount} podios, buff ${prevGymBuffPct}% -> ${buffPct}%).`);
-        } else if (podiumCount > prevGymPodiumCount || buffPct > prevGymBuffPct) {
-            gymLastLostAt = 0;
+    const checkGymPodiumLoss = (podiums, rawBuffPct, ts, { baseline = false } = {}) => {
+        const podiumCount = podiums && typeof podiums === 'object' ? Object.keys(podiums).length : null;
+        const buffPct = (typeof rawBuffPct === 'number' || (typeof rawBuffPct === 'string' && rawBuffPct.trim()))
+            && Number.isFinite(Number(rawBuffPct)) && Number(rawBuffPct) >= 0 ? Number(rawBuffPct) : null;
+        const buffDropped = buffPct !== null && prevGymBuffPct !== null && buffPct < prevGymBuffPct;
+        const podiumLost = podiumCount !== null && prevGymPodiumCount !== null && podiumCount < prevGymPodiumCount;
+        if (!baseline && (buffDropped || podiumLost)) {
+            const detail = buffDropped
+                ? `Bônus de ginásio caiu de ${prevGymBuffPct}% para ${buffPct}%.`
+                : `Pódios de ginásio caíram de ${prevGymPodiumCount} para ${podiumCount}.`;
+            gymLastLoss = { id: ++gymLossSequence, at: ts, detail };
+            pushLog('warn', detail);
         }
-        if (podiumCount > 0 || prevGymPodiumCount > 0) prevGymPodiumCount = podiumCount;
-        if (buffPct > 0 || prevGymBuffPct > 0) prevGymBuffPct = buffPct;
+        if (baseline || podiumCount !== null) prevGymPodiumCount = podiumCount;
+        if (baseline || buffPct !== null) prevGymBuffPct = buffPct;
     };
 
     const buildBossRotation = (st, nowMs) => {
@@ -4236,9 +4241,10 @@ export function createHeadlessController(options = {}) {
         guildRaidState = null;
         lastCsvExport = null;
         sessionCapturedRolls.length = 0;
-        prevGymPodiumCount = 0;
-        prevGymBuffPct = 0;
-        gymLastLostAt = 0;
+        gymState = null;
+        prevGymPodiumCount = null;
+        prevGymBuffPct = null;
+        gymLastLoss = null;
         towerLigada = false;
         towerInfo = null;
         towerRanking = null;
@@ -5167,8 +5173,8 @@ export function createHeadlessController(options = {}) {
         }
 
         if (m.t === 'ginasio') {
-            gymState = { ...m, updatedAt: lastMsgAt };
-            checkGymPodiumLoss(merger.getState(), lastMsgAt);
+            gymState = { ...gymState, ...m, updatedAt: lastMsgAt };
+            checkGymPodiumLoss(m.podios ?? m.podiums, m.bonusPct ?? m.buffPct, lastMsgAt);
             return;
         }
 
@@ -5469,7 +5475,8 @@ export function createHeadlessController(options = {}) {
             if (state?.noCentro === true) field.reset();
             syncCombatTimersFromState(m.estado, state);
             syncTopCatchFromState(state);
-            checkGymPodiumLoss(state, lastMsgAt);
+            gymState = null;
+            checkGymPodiumLoss(m.estado?.ginasiosPodio ?? m.estado?.podio, m.estado?.ginasioBonusPct, lastMsgAt, { baseline: true });
             if (state?.noCentro === true) {
                 tracker.manualCenter = true;
                 tracker.lastHuntSlug = state?.huntSlug || null;
@@ -5562,7 +5569,7 @@ export function createHeadlessController(options = {}) {
             if (state?.noCentro === true) field.reset();
             syncCombatTimersFromState(m.estado, state);
             syncTopCatchFromState(state);
-            checkGymPodiumLoss(state, lastMsgAt);
+            checkGymPodiumLoss(m.estado?.ginasiosPodio ?? m.estado?.podio, m.estado?.ginasioBonusPct, lastMsgAt);
             if (pendingHuntSlug && state?.huntSlug === pendingHuntSlug) {
                 pendingHuntSlug = null;
                 clearHuntFlushTimer();
@@ -7682,13 +7689,17 @@ export function createHeadlessController(options = {}) {
             },
         };
 
-        const xpTrainerPlan = evaluateTrainerPlan({
-            state,
-            config: { ...config, trainerEnabled: false },
-            tracker: trainerTracker,
-            nowMs: now + serverClockOffsetMs,
-            catalog,
-        });
+        const xpTrainerPlan = memoDerived(
+            'xpTrainerPlan',
+            `${(state?.pokemons || []).length}|${state?.activeId ?? ''}|${config.trainerEnabled ? 1 : 0}|${config.trainerMode}|${config.trainerStepLevels}|${JSON.stringify(config.trainerQueue || [])}|${(state?.casa?.lista || []).length}|${Number(state?.items?.[XP_SHARE_HELD_ID] || 0)}`,
+            () => evaluateTrainerPlan({
+                state,
+                config: { ...config, trainerEnabled: false },
+                tracker: trainerTracker,
+                nowMs: now + serverClockOffsetMs,
+                catalog,
+            }),
+        );
         const locRank = { equipe: 0, colecao: 1, depot: 2 };
         const availablePokemons = lite
             ? []
@@ -7788,49 +7799,57 @@ export function createHeadlessController(options = {}) {
             },
         );
 
-        const bossRotation = buildBossRotation(state, serverNowSnap);
+        const bossRotation = lite ? null : buildBossRotation(state, serverNowSnap);
 
+        const raidRaw = eventStatus.raid || state?.raid || null;
         const upcomingList = getUpcomingEvents(serverNowSnap);
         const nextRaid = upcomingList.find((e) => e.type === 'raid') || null;
         const nextShowdown = upcomingList.find((e) => e.type === 'showdown') || null;
-        const raidRaw = eventStatus.raid || state?.raid || null;
         const showdownRaw = eventStatus.showdown || state?.showdown || null;
-        const campRaw = eventStatus.camp || state?.campeonato || null;
-        const enrichUpcoming = (ev, type, raw) => {
-            if (!ev && !raw) return null;
-            const base = ev ? { ...ev } : { type, hourBrt: null, startsAt: null, endsAt: null, active: false, inMs: null };
-            const nowBrtDay = new Date(serverNowSnap - 3 * 3600_000).toISOString().slice(0, 10);
-            const evBrtDay = base.startsAt ? new Date(base.startsAt - 3 * 3600_000).toISOString().slice(0, 10) : nowBrtDay;
-            const daysAhead = Math.round((Date.parse(evBrtDay) - Date.parse(nowBrtDay)) / 86_400_000);
-            const dayWord = daysAhead <= 0
-                ? 'Hoje'
-                : (daysAhead === 1
-                    ? 'Amanhã'
-                    : ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'][new Date(Date.parse(evBrtDay)).getUTCDay()]);
-            return {
-                ...base,
-                ...(type === 'showdown' ? { abertoId: raw?.abertoId ?? null } : {}),
-                ...(type === 'raid' ? { fichas: raidDetailState?.fichas ?? null } : {}),
-                dayLabel: base.hourBrt != null ? `${dayWord} ${base.hourBrt}h BRT` : dayWord,
-                closesAt: base.startsAt ?? null,
-                unlocked: type === 'showdown' ? trainerLevel >= 100 : true,
-                hasToken: type === 'raid' ? Number(state?.items?.[70000] || 0) >= 1 : true,
-                inscrito: Boolean(raw?.inscrito),
-                status: raw ?? null,
+        let upcomingEvents;
+        if (lite) {
+            const forAlert = (ev, raw) => ev ? {
+                startsAt: ev.startsAt, endsAt: ev.endsAt, active: ev.active, inscrito: Boolean(raw?.inscrito),
+            } : null;
+            upcomingEvents = { raid: forAlert(nextRaid, raidRaw), showdown: forAlert(nextShowdown, showdownRaw) };
+        } else {
+            const campRaw = eventStatus.camp || state?.campeonato || null;
+            const enrichUpcoming = (ev, type, raw) => {
+                if (!ev && !raw) return null;
+                const base = ev ? { ...ev } : { type, hourBrt: null, startsAt: null, endsAt: null, active: false, inMs: null };
+                const nowBrtDay = new Date(serverNowSnap - 3 * 3600_000).toISOString().slice(0, 10);
+                const evBrtDay = base.startsAt ? new Date(base.startsAt - 3 * 3600_000).toISOString().slice(0, 10) : nowBrtDay;
+                const daysAhead = Math.round((Date.parse(evBrtDay) - Date.parse(nowBrtDay)) / 86_400_000);
+                const dayWord = daysAhead <= 0
+                    ? 'Hoje'
+                    : (daysAhead === 1
+                        ? 'Amanhã'
+                        : ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'][new Date(Date.parse(evBrtDay)).getUTCDay()]);
+                return {
+                    ...base,
+                    ...(type === 'showdown' ? { abertoId: raw?.abertoId ?? null } : {}),
+                    ...(type === 'raid' ? { fichas: raidDetailState?.fichas ?? null } : {}),
+                    dayLabel: base.hourBrt != null ? `${dayWord} ${base.hourBrt}h BRT` : dayWord,
+                    closesAt: base.startsAt ?? null,
+                    unlocked: type === 'showdown' ? trainerLevel >= 100 : true,
+                    hasToken: type === 'raid' ? Number(state?.items?.[70000] || 0) >= 1 : true,
+                    inscrito: Boolean(raw?.inscrito),
+                    status: raw ?? null,
+                };
             };
-        };
-        const upcomingEvents = {
-            raid: enrichUpcoming(nextRaid, 'raid', raidRaw),
-            showdown: enrichUpcoming(nextShowdown, 'showdown', showdownRaw),
-            camp: campRaw ? { ...campRaw, inscrito: Boolean(campRaw.inscrito) } : null,
-        };
+            upcomingEvents = {
+                raid: enrichUpcoming(nextRaid, 'raid', raidRaw),
+                showdown: enrichUpcoming(nextShowdown, 'showdown', showdownRaw),
+                camp: campRaw ? { ...campRaw, inscrito: Boolean(campRaw.inscrito) } : null,
+            };
+        }
 
         const safariTickets = Number(state?.items?.[70095] || 0);
         const safariOptimal = optimalSafariTickets(safariTickets);
         const safariActiveUntil = Number(state?.safari?.ate ?? state?.safari?.fim ?? state?.safari?.prazo ?? 0) || null;
 
         const gymPodiums = gymState?.podios ?? gymState?.podiums ?? state?.ginasiosPodio ?? state?.podio ?? state?.ginasios ?? [];
-        const gymBuffPct = Number(gymState?.bonusPct ?? gymState?.buffPct ?? state?.ginasioBonusPct ?? state?.guildBonusPct ?? 0) || 0;
+        const gymBuffPct = prevGymBuffPct ?? 0;
         const gymCooldownAt = Number(gymState?.cooldownAte ?? gymState?.nextCooldownAt ?? state?.ginasioCooldownAte ?? 0) || null;
 
         const bikeList = Array.isArray(state?.bicicletas?.lista)
@@ -7841,19 +7860,25 @@ export function createHeadlessController(options = {}) {
             ?? state?.bicicletaId
             ?? bikeList.find((b) => b?.equipada)?.id
             ?? null;
-        const bestBikeUpgrade = findBestBikeUpgrade(bikeList, equippedBikeId);
+        const bestBikeUpgrade = lite ? null : findBestBikeUpgrade(bikeList, equippedBikeId);
         const houseList = Array.isArray(state?.casa?.lista) ? state.casa.lista : [];
         const housesUsed = houseList.filter((c) => c && !c.anunciada && c.emUso !== false).length;
-        const bestHouseAvailable = houseList.find((c) => c && !c.anunciada && c.emUso === false) || null;
+        const bestHouseAvailable = lite ? null : (houseList.find((c) => c && !c.anunciada && c.emUso === false) || null);
         const bestBikeName = bestBikeUpgrade?.upgrade
             ? (bestBikeUpgrade.upgrade.nome || bestBikeUpgrade.upgrade.name || bestBikeUpgrade.upgrade.raridade || bestBikeUpgrade.upgrade.rarity || `Bicicleta #${bestBikeUpgrade.upgrade.id}`)
             : null;
         const bestHouseName = bestHouseAvailable
             ? (bestHouseAvailable.nome || bestHouseAvailable.name || bestHouseAvailable.rar || bestHouseAvailable.raridade || bestHouseAvailable.rarity || `Casa #${bestHouseAvailable.id}`)
             : null;
-        const craftableSets = findCraftableSets(state?.items || {}, 5);
         const bikeFragCount = Number(state?.items?.[70013] || 0);
         const houseFragCount = Number(state?.items?.[70019] || state?.items?.fragCasa || 0);
+        const craftableSets = lite
+            ? []
+            : memoDerived(
+                'craftableSets',
+                `${Object.keys(state?.items || {}).length}|${bikeFragCount}|${houseFragCount}`,
+                () => findCraftableSets(state?.items || {}, 5),
+            );
 
         const evolutionDexReady = lite
             ? []
@@ -7874,29 +7899,41 @@ export function createHeadlessController(options = {}) {
             nextCooldownAt: gymCooldownAt,
             lastChallengeAt: Number(gymState?.lastChallengeAt ?? gymState?.ultimoDesafioEm ?? state?.ginasioUltimoDesafioEm ?? 0) || 0,
         };
-        const gymRec = recommendBestGymForTeam(teamPokes, gymSource, advisorSpecies?.byId, serverNowSnap);
+        const gymRec = lite
+            ? null
+            : memoDerived(
+                'gymRec',
+                `${derivedSig}|${Array.isArray(gymPodiums) ? gymPodiums.length : 0}|${gymCooldownAt || 0}|${Math.floor(serverNowSnap / 15_000)}`,
+                () => recommendBestGymForTeam(teamPokes, gymSource, advisorSpecies?.byId, serverNowSnap),
+            );
 
-        const pvpTeam = teamPokes.map((pk) => {
-            const esp = advisorSpecies?.byId?.get(Number(pk.speciesId)) || null;
-            const lv = Number(pk.level ?? pk.nivel ?? 1) || 1;
-            const bstRaw = Number(esp?.bst ?? pk.bst);
-            const bst = Number.isFinite(bstRaw) && bstRaw > 0
-                ? bstRaw
-                : ((Number(esp?.baseHp) || 0) + (Number(esp?.baseAtk) || 0) + (Number(esp?.baseDef) || 0)
-                    + (Number(esp?.baseSpAtk) || 0) + (Number(esp?.baseSpDef) || 0) + (Number(esp?.baseSpeed) || 0));
-            return {
-                id: pk.id,
-                name: pk.apelido || pk.nome || pk.name || esp?.name || `#${pk.speciesId ?? pk.id}`,
-                level: lv,
-                bst,
-                refino: pk.refino || null,
-                tmElemental: Boolean(pk.tmElemental || pk.zmove || pk.zMove),
-                tmFisico: Boolean(pk.tmFisico ?? pk.fisico),
-                arenaLevel: effectiveArenaLevel(lv, 'ginasio'),
-                warLevel: effectiveArenaLevel(lv, 'guerra'),
-                passive: passivaParaEspecie(esp || pk),
-            };
-        });
+        const pvpTeam = lite
+            ? []
+            : memoDerived(
+                'pvpTeam',
+                derivedSig,
+                () => teamPokes.map((pk) => {
+                    const esp = advisorSpecies?.byId?.get(Number(pk.speciesId)) || null;
+                    const lv = Number(pk.level ?? pk.nivel ?? 1) || 1;
+                    const bstRaw = Number(esp?.bst ?? pk.bst);
+                    const bst = Number.isFinite(bstRaw) && bstRaw > 0
+                        ? bstRaw
+                        : ((Number(esp?.baseHp) || 0) + (Number(esp?.baseAtk) || 0) + (Number(esp?.baseDef) || 0)
+                            + (Number(esp?.baseSpAtk) || 0) + (Number(esp?.baseSpDef) || 0) + (Number(esp?.baseSpeed) || 0));
+                    return {
+                        id: pk.id,
+                        name: pk.apelido || pk.nome || pk.name || esp?.name || `#${pk.speciesId ?? pk.id}`,
+                        level: lv,
+                        bst,
+                        refino: pk.refino || null,
+                        tmElemental: Boolean(pk.tmElemental || pk.zmove || pk.zMove),
+                        tmFisico: Boolean(pk.tmFisico ?? pk.fisico),
+                        arenaLevel: effectiveArenaLevel(lv, 'ginasio'),
+                        warLevel: effectiveArenaLevel(lv, 'guerra'),
+                        passive: passivaParaEspecie(esp || pk),
+                    };
+                }),
+            );
         const pvpRankIntel = computePvpRankIntel({ ...(state?.pvp || {}), ...(tracker.pvp || {}) }, serverNowSnap);
         const guildBoostUntil = Number(state?.guild?.boostAte || 0) || null;
         const guildBoostPct = guildBoostUntil && guildBoostUntil > serverNowSnap
@@ -7947,16 +7984,18 @@ export function createHeadlessController(options = {}) {
             },
         );
 
-        const liveSnap = liveBridge.getLivesSnapshot?.() || null;
-        const probGuide = computeAccountProbGuide({
-            killsPerHour: hours > 0 ? Math.round(stats.kills / hours) : 0,
-            huntLevel,
-            isOutland: inOutland,
-            captureBoost: Boolean(state?.loja?.captureBoost),
-            lureActive: Boolean(state?.loja?.lure || pityIntel?.ativo),
-            twitchShiny: Boolean(liveSnap?.twitch?.shiny || (Number(liveSnap?.activeBonuses?.twitch?.shiny || 0) > 0) || state?.twitch?.shiny),
-            kickShiny: Boolean(liveSnap?.kick?.shiny || (Number(liveSnap?.activeBonuses?.kick?.shiny || 0) > 0) || state?.kick?.shiny),
-        });
+        const liveSnap = lite ? null : (liveBridge.getLivesSnapshot?.() || null);
+        const probGuide = lite
+            ? null
+            : computeAccountProbGuide({
+                killsPerHour: hours > 0 ? Math.round(stats.kills / hours) : 0,
+                huntLevel,
+                isOutland: inOutland,
+                captureBoost: Boolean(state?.loja?.captureBoost),
+                lureActive: Boolean(state?.loja?.lure || pityIntel?.ativo),
+                twitchShiny: Boolean(liveSnap?.twitch?.shiny || (Number(liveSnap?.activeBonuses?.twitch?.shiny || 0) > 0) || state?.twitch?.shiny),
+                kickShiny: Boolean(liveSnap?.kick?.shiny || (Number(liveSnap?.activeBonuses?.kick?.shiny || 0) > 0) || state?.kick?.shiny),
+            });
 
         const baseSpeed = active ? (Number(activeEsp?.baseSpeed ?? active.stats?.speed ?? 0) || 0) : 0;
         const ivSpeed = active ? (Number(active.ivs?.speed ?? active.ivSpeed ?? 1) || 1) : 1;
@@ -7967,7 +8006,7 @@ export function createHeadlessController(options = {}) {
         const sacCanClaim = Number(state?.automation?.sacrificio?.pts || 0) >= 50;
         const affCanClaim = Boolean(state?.afiliado?.pendente || Number(state?.afiliado?.saldo || state?.afiliado?.gold || 0) > 0);
 
-        const teamBuilderSnap = state ? memoDerived('teamBuilder', derivedSig, () => computeTeamBuilderPlan(state)) : null;
+        const teamBuilderSnap = (!lite && state) ? memoDerived('teamBuilder', derivedSig, () => computeTeamBuilderPlan(state)) : null;
         const probAlerts = [];
         if (pityIntel?.ativo && !pityIntel.garantido && Number(pityIntel.restanteMs) > 0 && Number(pityIntel.restanteMs) <= 300_000) {
             probAlerts.push({
@@ -8010,8 +8049,8 @@ export function createHeadlessController(options = {}) {
                 detail: '2x dano e 1/4 de dano recebido nas hunts do Mapa',
             });
         }
-        const bossTurnMs = Number(bossRotation.nextAt || 0) - serverNowSnap;
-        if (trainerLevel >= 300 && bossTurnMs > 0 && bossTurnMs <= 3_600_000) {
+        const bossTurnMs = bossRotation ? (Number(bossRotation.nextAt || 0) - serverNowSnap) : 0;
+        if (bossRotation && trainerLevel >= 300 && bossTurnMs > 0 && bossTurnMs <= 3_600_000) {
             const minsLeft = Math.max(1, Math.round(bossTurnMs / 60_000));
             probAlerts.push({
                 id: 'boss-rotation',
@@ -8020,7 +8059,7 @@ export function createHeadlessController(options = {}) {
                 detail: `Faltam ${minsLeft} min para a virada diária das 18h BRT.`,
             });
         }
-        if (gymRec.cooldownReady && gymRec.recommendedType && (gymState != null || state?.ginasioCooldownAte != null || state?.ginasiosPodio != null || state?.ginasios != null)) {
+        if (gymRec?.cooldownReady && gymRec.recommendedType && (gymState != null || state?.ginasioCooldownAte != null || state?.ginasiosPodio != null || state?.ginasios != null)) {
             probAlerts.push({
                 id: 'gym-cooldown-ready',
                 level: 'good',
@@ -8028,12 +8067,12 @@ export function createHeadlessController(options = {}) {
                 detail: gymRec.recommendedSummary,
             });
         }
-        if (gymLastLostAt > 0 && now - gymLastLostAt <= 3_600_000) {
+        if (gymLastLoss && now - gymLastLoss.at <= 3_600_000) {
             probAlerts.push({
                 id: 'gym-lost',
                 level: 'warn',
                 title: 'Pódio de Ginásio perdido',
-                detail: 'Seu buff ou quantidade de pódios de ginásio caiu nesta sessão.',
+                detail: gymLastLoss.detail,
             });
         }
         if (tracker.pvp?.halted) {
@@ -8064,10 +8103,10 @@ export function createHeadlessController(options = {}) {
             });
         }
         const closingCandidates = [
-            upcomingEvents.raid && !upcomingEvents.raid.inscrito && upcomingEvents.raid.unlocked && Number.isFinite(upcomingEvents.raid.inMs) && upcomingEvents.raid.inMs > 0 && upcomingEvents.raid.inMs <= 1_800_000
+            upcomingEvents?.raid && !upcomingEvents.raid.inscrito && upcomingEvents.raid.unlocked && Number.isFinite(upcomingEvents.raid.inMs) && upcomingEvents.raid.inMs > 0 && upcomingEvents.raid.inMs <= 1_800_000
                 ? { label: 'Raid Gigantamax', inMs: upcomingEvents.raid.inMs }
                 : null,
-            upcomingEvents.showdown && !upcomingEvents.showdown.inscrito && upcomingEvents.showdown.unlocked && Number.isFinite(upcomingEvents.showdown.inMs) && upcomingEvents.showdown.inMs > 0 && upcomingEvents.showdown.inMs <= 1_800_000
+            upcomingEvents?.showdown && !upcomingEvents.showdown.inscrito && upcomingEvents.showdown.unlocked && Number.isFinite(upcomingEvents.showdown.inMs) && upcomingEvents.showdown.inMs > 0 && upcomingEvents.showdown.inMs <= 1_800_000
                 ? { label: 'Showdown', inMs: upcomingEvents.showdown.inMs }
                 : null,
         ].filter(Boolean);
@@ -8090,204 +8129,260 @@ export function createHeadlessController(options = {}) {
             });
         }
 
-        const gameIntel = {
-            serverHealth: {
-                ok: Boolean(serverHealth.ok),
-                checkedAt: Number(serverHealth.checkedAt || 0),
-                note: String(serverHealth.note || ''),
-            },
-            blackFriday: {
-                active: isBlackFridayActive(serverNowSnap),
-                pct: BLACK_FRIDAY.pct,
-                endsAt: BLACK_FRIDAY.fim,
-            },
-            diaSazonal: {
-                tipo: tipoDia,
-                startsAt: seasonalDayState?.startsAt ?? state?.diaSazonal?.inicio ?? seasonalWin.startsAt,
-                endsAt: seasonalDayState?.endsAt ?? state?.diaSazonal?.fim ?? seasonalWin.endsAt,
-                activeHasBuff,
-                activeMult,
-            },
-            pityShiny: pityIntel,
-            cap: capIntel,
-            incubator: computeIncubatorStatus(state, serverNowSnap),
-            autoColecaoState: {
-                regra: state?.automation?.autoColecao ?? state?.autoColecao ?? null,
-                autoVendaDepot: Boolean(state?.automation?.autoVendaDepot),
-            },
-            outlandTier: {
-                current: curOutland ? curOutland.tier : rawOutlandTier,
-                label: curOutland ? curOutland.rotulo : (rawOutlandTier ? `Outland ${rawOutlandTier - 100}` : null),
-                mult: curOutland ? curOutland.mult : 1,
-                suggested: suggestedOutland
-                    ? { tier: suggestedOutland.tier, label: suggestedOutland.rotulo, nivel: suggestedOutland.nivel, mult: suggestedOutland.mult }
+        const serverHealthIntel = {
+            ok: Boolean(serverHealth.ok),
+            checkedAt: Number(serverHealth.checkedAt || 0),
+            note: String(serverHealth.note || ''),
+        };
+        const blackFridayIntel = {
+            active: isBlackFridayActive(serverNowSnap),
+            pct: BLACK_FRIDAY.pct,
+            endsAt: BLACK_FRIDAY.fim,
+        };
+        const diaSazonalIntel = {
+            tipo: tipoDia,
+            startsAt: seasonalDayState?.startsAt ?? state?.diaSazonal?.inicio ?? seasonalWin.startsAt,
+            endsAt: seasonalDayState?.endsAt ?? state?.diaSazonal?.fim ?? seasonalWin.endsAt,
+            activeHasBuff,
+            activeMult,
+        };
+        const autoColecaoStateIntel = {
+            regra: state?.automation?.autoColecao ?? state?.autoColecao ?? null,
+            autoVendaDepot: Boolean(state?.automation?.autoVendaDepot),
+        };
+        const outlandTierBase = {
+            current: curOutland ? curOutland.tier : rawOutlandTier,
+            label: curOutland ? curOutland.rotulo : (rawOutlandTier ? `Outland ${rawOutlandTier - 100}` : null),
+            mult: curOutland ? curOutland.mult : 1,
+            suggested: suggestedOutland
+                ? { tier: suggestedOutland.tier, label: suggestedOutland.rotulo, nivel: suggestedOutland.nivel, mult: suggestedOutland.mult }
+                : null,
+        };
+        const towerIntel = (() => {
+            const towerTokens = Math.max(0, Math.floor(Number(state?.items?.[TORRE_TOKEN_ID] ?? towerInfo?.tokens ?? 0)));
+            const baseTower = {
+                enabled: Boolean(towerLigada || towerInfo?.ligada || state?.torre),
+                inTower: Boolean(state?.torre),
+                active: Boolean(state?.torre || towerInfo?.ativa),
+                usedToday: Boolean(towerInfo?.usadaHoje),
+                floor: state?.torre ? Number(state.torre.andar || 1) : (towerInfo?.hoje?.andar || 0),
+                target: state?.torre ? Number(state.torre.alvo || 0) : (towerInfo?.hoje?.alvo || 0),
+                remaining: state?.torre ? Number(state.torre.restam ?? 0) : 0,
+                floorLevel: state?.torre ? (nivelDoAndar(Number(state.torre.andar)) || 0) : 0,
+                elapsedMs: state?.torre ? computeTowerElapsedMs(state.torre, serverNowSnap) : 0,
+                tokens: towerTokens,
+                nextResetAt: towerInfo?.proximaVirada || proximaViradaTorre(serverNowSnap),
+                nearReset: torrePedeConfirmacao(serverNowSnap),
+                pendingEntry: tracker.towerPendingEntry
+                    ? { target: tracker.towerPendingEntry.target, manual: Boolean(tracker.towerPendingEntry.manual) }
                     : null,
-                tiers: OUTLAND_TIERS.map((t) => ({
-                    tier: t.tier,
-                    numero: t.numero,
-                    label: t.rotulo,
-                    nivel: t.nivel,
-                    mult: t.mult,
-                    unlocked: tierOutlandValido(t.tier, trainerLevel),
+            };
+            if (lite) return baseTower;
+            const rotToday = towerInfo?.rotacao ?? rotacaoDoDia(serverNowSnap) ?? 1;
+            const rotTomorrow = towerInfo?.rotacaoAmanha ?? rotacaoDoDia(proximaViradaTorre(serverNowSnap)) ?? ((rotToday % 6) + 1);
+            return {
+                ...baseTower,
+                rotationToday: getTowerRotationSummary(rotToday),
+                rotationTomorrow: getTowerRotationSummary(rotTomorrow),
+                suggestedTarget: suggestSafeTowerTarget(state, towerTokens),
+                targets: CUSTOS_TORRE,
+                today: towerInfo?.hoje || null,
+                weeklyRecord: towerInfo?.recordeSemana || null,
+                milestones: (towerInfo?.marcos || []).map((a) => ({
+                    andar: a,
+                    titulo: MARCOS_TORRE[a]?.titulo || '',
+                    nome: NOMES_TITULO_TORRE[MARCOS_TORRE[a]?.titulo] || `Andar ${a}`,
                 })),
-            },
-            eggStep: {
-                step: eggStepVal,
-                maxSteps: 32,
-                chance: eggChanceVal,
-                fragments: Number(state?.items?.[70017] || 0),
-                nextLevel: nextEggInfo ? nextEggInfo.nextLevel : null,
-                nextStep: nextEggInfo ? nextEggInfo.nextStep : null,
-                deltaLevel: nextEggInfo ? nextEggInfo.deltaLevel : null,
-                inOutland,
-            },
-            bestiary: {
-                species: lite ? [] : bestiarySpecies.slice(0, 50),
-                nextPctTotal: Math.round(bestiaryPctTotal * 100) / 100,
-            },
-            bossRotation,
-            upcomingEvents,
-            safari: {
-                tickets: safariTickets,
-                optimalBatch: safariOptimal,
-                bonusMin: Math.round((safariOptimal.durationMs || 0) / 60_000),
-                bonusAddedMin: (safariOptimal.bonusTickets || 0) * 30,
-                totalDurationMin: Math.round((safariOptimal.durationMs || 0) / 60_000),
-                multShiny: MULT_SHINY_TUDO_NO_SAFARI,
-                activeUntil: safariActiveUntil,
-            },
-            tower: (() => {
-                const towerTokens = Math.max(0, Math.floor(Number(state?.items?.[TORRE_TOKEN_ID] ?? towerInfo?.tokens ?? 0)));
-                const rotToday = towerInfo?.rotacao ?? rotacaoDoDia(serverNowSnap) ?? 1;
-                const rotTomorrow = towerInfo?.rotacaoAmanha ?? rotacaoDoDia(proximaViradaTorre(serverNowSnap)) ?? ((rotToday % 6) + 1);
-                return {
-                    enabled: Boolean(towerLigada || towerInfo?.ligada || state?.torre),
-                    inTower: Boolean(state?.torre),
-                    active: Boolean(state?.torre || towerInfo?.ativa),
-                    usedToday: Boolean(towerInfo?.usadaHoje),
-                    floor: state?.torre ? Number(state.torre.andar || 1) : (towerInfo?.hoje?.andar || 0),
-                    target: state?.torre ? Number(state.torre.alvo || 0) : (towerInfo?.hoje?.alvo || 0),
-                    remaining: state?.torre ? Number(state.torre.restam ?? 0) : 0,
-                    floorLevel: state?.torre ? (nivelDoAndar(Number(state.torre.andar)) || 0) : 0,
-                    elapsedMs: state?.torre ? computeTowerElapsedMs(state.torre, serverNowSnap) : 0,
-                    tokens: towerTokens,
-                    nextResetAt: towerInfo?.proximaVirada || proximaViradaTorre(serverNowSnap),
-                    nearReset: torrePedeConfirmacao(serverNowSnap),
-                    rotationToday: getTowerRotationSummary(rotToday),
-                    rotationTomorrow: getTowerRotationSummary(rotTomorrow),
-                    suggestedTarget: suggestSafeTowerTarget(state, towerTokens),
-                    targets: CUSTOS_TORRE,
-                    today: towerInfo?.hoje || null,
-                    weeklyRecord: towerInfo?.recordeSemana || null,
-                    milestones: (towerInfo?.marcos || []).map((a) => ({
-                        andar: a,
-                        titulo: MARCOS_TORRE[a]?.titulo || '',
-                        nome: NOMES_TITULO_TORRE[MARCOS_TORRE[a]?.titulo] || `Andar ${a}`,
-                    })),
-                    ranking: towerRanking,
-                    session: {
-                        bossesDefeated: towerSession.bossesDefeated,
-                        drops: towerSession.drops,
-                        lastSummary: towerSession.lastSummary,
-                    },
-                    pendingEntry: tracker.towerPendingEntry
-                        ? { target: tracker.towerPendingEntry.target, manual: Boolean(tracker.towerPendingEntry.manual) }
-                        : null,
-                };
-            })(),
-            gyms: {
-                podiums: Array.isArray(gymPodiums) ? gymPodiums : [],
-                activeBuffPct: gymBuffPct,
-                nextCooldownAt: gymCooldownAt,
-                ...gymRec,
-            },
-            bikesAndHouses: {
-                equippedBikeId,
-                bestBikeUpgrade,
-                bestBikeId: bestBikeUpgrade?.upgrade?.id ?? null,
-                bestBikeName,
-                bikesCount: bikeList.length,
-                housesUsed,
-                maxHouses: MAX_CASAS_EM_USO,
-                housesTotal: houseList.length,
-                bestHouseId: bestHouseAvailable?.id ?? null,
-                bestHouseName,
-                craftableBikes: Math.floor(bikeFragCount / 5),
-                craftableHouses: Math.floor(houseFragCount / 5),
-                craftableSets,
-                bikeRates: BICICLETA_VELOCIDADE,
-                houseRates: CASA_XP_SHARE,
-            },
-            evolutionDexReady,
-            pvpMeta: {
-                passivesActive: serverNowSnap >= PASSIVAS_DESDE_MS,
-                passivesSince: PASSIVAS_DESDE_MS,
-                team: pvpTeam,
-                casas: state?.pvp?.casas ?? state?.pvpFormacao?.casas ?? {},
-                rankIntel: pvpRankIntel,
-                monitor: {
-                    enabled: config.pvpQueue === true && config.pvpMonitor !== false,
-                    level: config.pvpMonitorLevel,
-                    halted: tracker.pvp?.halted || null,
-                    ...computePvpMonitor(tracker.pvp, config.pvpMonitorLevel),
-                    // ultimas 5 partidas da sessao (1 = vitoria, 0 = derrota), da mais antiga para a mais nova
-                    recent: (Array.isArray(tracker.pvp?.history) ? tracker.pvp.history : []).slice(-5).map((h) => (h.won ? 1 : 0)),
-                    queued: Boolean(tracker.pvp?.na),
-                    rankLabel: pickPvpRankLabel(state?.pvp),
-                    history: undefined,
+                ranking: towerRanking,
+                session: {
+                    bossesDefeated: towerSession.bossesDefeated,
+                    drops: towerSession.drops,
+                    lastSummary: towerSession.lastSummary,
                 },
-                modeFormations: {
-                    ginasio: memoDerived('pvpGinasio', derivedSig, () => buildPvpFormationForMode(state, 'ginasio', advisorSpecies?.byId)),
-                    guerra: memoDerived('pvpGuerra', derivedSig, () => buildPvpFormationForMode(state, 'guerra', advisorSpecies?.byId)),
-                    padrao: memoDerived('pvpPadrao', derivedSig, () => buildPvpFormationForMode(state, 'padrao', advisorSpecies?.byId)),
-                },
-                lastTreinoResult,
-                guildBoostPct,
-                guildBoostUntil,
-            },
-            raidDetail: {
-                enrolled: Boolean(raidRaw?.inscrito),
-                hasToken: Number(state?.items?.[70000] || 0) >= 1,
-                fichas: raidDetailState?.fichas ?? null,
-                info: raidDetailState?.info ?? null,
-                suggestedTeam: memoDerived('raidTeam', derivedSig, () => selectBestRaidTeam(state?.pokemons || [], advisorSpecies?.byId)),
-            },
-            guildRaid: computeGuildRaidIntel((guildRaidState || state?.guild) ? { ...(state?.guild || {}), ...(guildRaidState || {}) } : null, serverNowSnap),
-            ownListings: lite ? { ...ownListingsIntel, listings: [], undercutListings: [] } : ownListingsIntel,
-            wikiEconomy: wikiEconomyState,
-            probGuide,
-            sessionRolls: summarizeSessionRolls(sessionCapturedRolls),
-            lastCsvExport,
-            lootLeverage,
-            teamBuilder: teamBuilderSnap,
-            probAlerts,
-            activeStatsMeta: active ? {
-                id: active.id,
-                name: active.nome || active.name || catalog.pokemonNames?.[active.speciesId] || `#${active.speciesId ?? '?'}`,
-                level: Number(active.level ?? active.nivel ?? 0),
-                potencia: activePot,
-                potenciaMult: potMults[Math.max(0, Math.min(4, Math.round(activePot) - 1))] ?? 1,
-                baseSpeed,
-                ivSpeed,
-                speedCdrPct: baseSpeed > 0 ? Number(descontoDoSpeedPct(baseSpeed, ivSpeed).toFixed(2)) : 0,
-                maxSpeedCdrPct: baseSpeed > 0 ? Number(potencialDoSpeed(baseSpeed).toFixed(2)) : 7,
-                refino: active.refino || null,
-                nextRefine: sugerirProximoRefino(active.refino),
-                tmElemental: Boolean(active.tmElemental || active.zmove || active.zMove),
-                tmFisico: Boolean(active.tmFisico ?? active.fisico),
-            } : null,
-            claimPending: {
-                pass: passCanClaim,
-                sacrifice: sacCanClaim,
-                affiliate: affCanClaim,
-                count: Number(passCanClaim) + Number(sacCanClaim) + Number(affCanClaim),
-            },
+            };
+        })();
+        const pvpMonitorIntel = {
+            enabled: config.pvpQueue === true && config.pvpMonitor !== false,
+            level: config.pvpMonitorLevel,
+            halted: tracker.pvp?.halted || null,
+            ...computePvpMonitor(tracker.pvp, config.pvpMonitorLevel),
+            // ultimas 5 partidas da sessao (1 = vitoria, 0 = derrota), da mais antiga para a mais nova
+            recent: (Array.isArray(tracker.pvp?.history) ? tracker.pvp.history : []).slice(-5).map((h) => (h.won ? 1 : 0)),
+            queued: Boolean(tracker.pvp?.na),
+            rankLabel: pickPvpRankLabel(state?.pvp),
+            history: undefined,
         };
 
-        const rankedGuideSlice = Array.isArray(huntGuideRanking?.ranked) ? huntGuideRanking.ranked.slice(0, 15) : [];
-        const huntGuideOut = huntGuideStatus
-            ? { ...huntGuideStatus, ranked: rankedGuideSlice }
-            : (rankedGuideSlice.length > 0 ? { ranked: rankedGuideSlice } : null);
+        const gameIntel = lite
+            ? {
+                serverHealth: serverHealthIntel,
+                blackFriday: blackFridayIntel,
+                diaSazonal: diaSazonalIntel,
+                pityShiny: pityIntel,
+                cap: capIntel,
+                gyms: { activeBuffPct: gymBuffPct, lastLoss: gymLastLoss },
+                upcomingEvents,
+                autoColecaoState: autoColecaoStateIntel,
+                outlandTier: {
+                    ...outlandTierBase,
+                    tiers: [],
+                },
+                bestiary: {
+                    species: [],
+                    nextPctTotal: Math.round(bestiaryPctTotal * 100) / 100,
+                },
+                tower: towerIntel,
+                pvpMeta: {
+                    monitor: pvpMonitorIntel,
+                    rankIntel: pvpRankIntel,
+                },
+                raidDetail: {
+                    enrolled: Boolean(raidRaw?.inscrito),
+                    hasToken: Number(state?.items?.[70000] || 0) >= 1,
+                },
+                evolutionDexReady: [],
+                ownListings: {
+                    total: ownListingsIntel.total,
+                    undercutCount: ownListingsIntel.undercutCount,
+                    listings: [],
+                    undercutListings: [],
+                },
+                teamBuilder: null,
+                wikiEconomy: null,
+                probGuide: null,
+                probAlerts,
+            }
+            : {
+                serverHealth: serverHealthIntel,
+                blackFriday: blackFridayIntel,
+                diaSazonal: diaSazonalIntel,
+                pityShiny: pityIntel,
+                cap: capIntel,
+                incubator: computeIncubatorStatus(state, serverNowSnap),
+                autoColecaoState: autoColecaoStateIntel,
+                outlandTier: {
+                    ...outlandTierBase,
+                    tiers: OUTLAND_TIERS.map((t) => ({
+                        tier: t.tier,
+                        numero: t.numero,
+                        label: t.rotulo,
+                        nivel: t.nivel,
+                        mult: t.mult,
+                        unlocked: tierOutlandValido(t.tier, trainerLevel),
+                    })),
+                },
+                eggStep: {
+                    step: eggStepVal,
+                    maxSteps: 32,
+                    chance: eggChanceVal,
+                    fragments: Number(state?.items?.[70017] || 0),
+                    nextLevel: nextEggInfo ? nextEggInfo.nextLevel : null,
+                    nextStep: nextEggInfo ? nextEggInfo.nextStep : null,
+                    deltaLevel: nextEggInfo ? nextEggInfo.deltaLevel : null,
+                    inOutland,
+                },
+                bestiary: {
+                    species: bestiarySpecies.slice(0, 50),
+                    nextPctTotal: Math.round(bestiaryPctTotal * 100) / 100,
+                },
+                bossRotation,
+                upcomingEvents,
+                safari: {
+                    tickets: safariTickets,
+                    optimalBatch: safariOptimal,
+                    bonusMin: Math.round((safariOptimal.durationMs || 0) / 60_000),
+                    bonusAddedMin: (safariOptimal.bonusTickets || 0) * 30,
+                    totalDurationMin: Math.round((safariOptimal.durationMs || 0) / 60_000),
+                    multShiny: MULT_SHINY_TUDO_NO_SAFARI,
+                    activeUntil: safariActiveUntil,
+                },
+                tower: towerIntel,
+                gyms: {
+                    podiums: Array.isArray(gymPodiums) ? gymPodiums : [],
+                    activeBuffPct: gymBuffPct,
+                    lastLoss: gymLastLoss,
+                    nextCooldownAt: gymCooldownAt,
+                    ...gymRec,
+                },
+                bikesAndHouses: {
+                    equippedBikeId,
+                    bestBikeUpgrade,
+                    bestBikeId: bestBikeUpgrade?.upgrade?.id ?? null,
+                    bestBikeName,
+                    bikesCount: bikeList.length,
+                    housesUsed,
+                    maxHouses: MAX_CASAS_EM_USO,
+                    housesTotal: houseList.length,
+                    bestHouseId: bestHouseAvailable?.id ?? null,
+                    bestHouseName,
+                    craftableBikes: Math.floor(bikeFragCount / 5),
+                    craftableHouses: Math.floor(houseFragCount / 5),
+                    craftableSets,
+                    bikeRates: BICICLETA_VELOCIDADE,
+                    houseRates: CASA_XP_SHARE,
+                },
+                evolutionDexReady,
+                pvpMeta: {
+                    passivesActive: serverNowSnap >= PASSIVAS_DESDE_MS,
+                    passivesSince: PASSIVAS_DESDE_MS,
+                    team: pvpTeam,
+                    casas: state?.pvp?.casas ?? state?.pvpFormacao?.casas ?? {},
+                    rankIntel: pvpRankIntel,
+                    monitor: pvpMonitorIntel,
+                    modeFormations: {
+                        ginasio: memoDerived('pvpGinasio', derivedSig, () => buildPvpFormationForMode(state, 'ginasio', advisorSpecies?.byId)),
+                        guerra: memoDerived('pvpGuerra', derivedSig, () => buildPvpFormationForMode(state, 'guerra', advisorSpecies?.byId)),
+                        padrao: memoDerived('pvpPadrao', derivedSig, () => buildPvpFormationForMode(state, 'padrao', advisorSpecies?.byId)),
+                    },
+                    lastTreinoResult,
+                    guildBoostPct,
+                    guildBoostUntil,
+                },
+                raidDetail: {
+                    enrolled: Boolean(raidRaw?.inscrito),
+                    hasToken: Number(state?.items?.[70000] || 0) >= 1,
+                    fichas: raidDetailState?.fichas ?? null,
+                    info: raidDetailState?.info ?? null,
+                    suggestedTeam: memoDerived('raidTeam', derivedSig, () => selectBestRaidTeam(state?.pokemons || [], advisorSpecies?.byId)),
+                },
+                guildRaid: computeGuildRaidIntel((guildRaidState || state?.guild) ? { ...(state?.guild || {}), ...(guildRaidState || {}) } : null, serverNowSnap),
+                ownListings: ownListingsIntel,
+                wikiEconomy: wikiEconomyState,
+                probGuide,
+                sessionRolls: summarizeSessionRolls(sessionCapturedRolls),
+                lastCsvExport,
+                lootLeverage,
+                teamBuilder: teamBuilderSnap,
+                probAlerts,
+                activeStatsMeta: active ? {
+                    id: active.id,
+                    name: active.nome || active.name || catalog.pokemonNames?.[active.speciesId] || `#${active.speciesId ?? '?'}`,
+                    level: Number(active.level ?? active.nivel ?? 0),
+                    potencia: activePot,
+                    potenciaMult: potMults[Math.max(0, Math.min(4, Math.round(activePot) - 1))] ?? 1,
+                    baseSpeed,
+                    ivSpeed,
+                    speedCdrPct: baseSpeed > 0 ? Number(descontoDoSpeedPct(baseSpeed, ivSpeed).toFixed(2)) : 0,
+                    maxSpeedCdrPct: baseSpeed > 0 ? Number(potencialDoSpeed(baseSpeed).toFixed(2)) : 7,
+                    refino: active.refino || null,
+                    nextRefine: sugerirProximoRefino(active.refino),
+                    tmElemental: Boolean(active.tmElemental || active.zmove || active.zMove),
+                    tmFisico: Boolean(active.tmFisico ?? active.fisico),
+                } : null,
+                claimPending: {
+                    pass: passCanClaim,
+                    sacrifice: sacCanClaim,
+                    affiliate: affCanClaim,
+                    count: Number(passCanClaim) + Number(sacCanClaim) + Number(affCanClaim),
+                },
+            };
+
+        const rankedGuideSlice = !lite && Array.isArray(huntGuideRanking?.ranked) ? huntGuideRanking.ranked.slice(0, 15) : [];
+        const huntGuideOut = lite
+            ? (huntGuideStatus ? { ...huntGuideStatus, ranked: [] } : null)
+            : (huntGuideStatus
+                ? { ...huntGuideStatus, ranked: rankedGuideSlice }
+                : (rankedGuideSlice.length > 0 ? { ranked: rankedGuideSlice } : null));
 
         return {
             version: APP_VERSION,
@@ -8300,7 +8395,7 @@ export function createHeadlessController(options = {}) {
             loginInProgress,
             browserProfile: activeExistingProfile?.name || null,
             browserProfileSetting: normalizedProfileSetting,
-            browserProfiles: buildBrowserProfileOptions(),
+            browserProfiles: lite ? [] : buildBrowserProfileOptions(),
             huntGuide: huntGuideOut,
             collection: collectionSnap,
             gameIntel,
@@ -8444,7 +8539,7 @@ export function createHeadlessController(options = {}) {
             })(),
             hunts: includeHunts ? catalog.huntsList : undefined,
             huntsCount: catalog.huntsList.length,
-            logs: lite ? (logs.length > 40 ? logs.slice(-40) : [...logs]) : [...logs],
+            logs: logs.length > (lite ? 30 : 100) ? logs.slice(lite ? -30 : -100) : [...logs],
             recentShinies: [...recentShinies],
             ownShinies: [...ownShinies],
             missedShinies: [...missedShinies],

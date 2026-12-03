@@ -126,29 +126,27 @@
         const sig = `${acc}|${st.xpPerHour}|${st.xpTrainerPerHour}|${gold}|${caps}|${kills}|${st.capturePerKillPct}|${st.killsPerCapture}|${st.shiniesCaptured}|${st.shiniesSeen}|${missed}|${list.length}|${list[list.length - 1]?.t || 0}|${own.map((o) => o.ts).join(',')}`;
         return { acc, st, list, gold, caps, capPctTxt, capPerHour, kpcTxt, own, missed, sig };
     }
-    function heroHtml(d, { shiny = true } = {}) {
+    function heroHtml(d, { shiny = true, graphs = true } = {}) {
         const { acc, st, list, gold, caps, capPctTxt, capPerHour, kpcTxt, own, missed } = d;
-        const xpVals = list.map((p) => p.xpRate);
-        const goldVals = list.map((p) => p.goldRate);
-        const capVals = list.map((p) => p.capPerKill);
+        const graph = (key, tone) => graphs ? sparkSvg(list.map((point) => point[key]), tone) : '';
         return `
           <div class="hero xp" title="XP do Pokémon por hora desde o início da sessão. A curva mostra o ritmo a cada 30 s.">
             <div class="hero-top"><span class="hero-lbl">${IC('zap')}XP por hora</span>${trendHtml(trendOf(acc, 'xpRate'))}</div>
             <div class="hero-val">${fmtCompact(st.xpPerHour)}</div>
             <div class="hero-sub">Treinador ${fmtCompact(st.xpTrainerPerHour)}/h</div>
-            ${sparkSvg(xpVals, 'xp')}
+            ${graph('xpRate', 'xp')}
           </div>
           <div class="hero gold ${gold < 0 ? 'neg' : 'pos'}" title="Ouro ganho menos o gasto em itens, por hora.">
             <div class="hero-top"><span class="hero-lbl">${IC('coins')}Lucro por hora</span>${trendHtml(trendOf(acc, 'goldRate'))}</div>
             <div class="hero-val">${signed(gold)}</div>
             <div class="hero-sub">Já descontado o gasto em itens</div>
-            ${sparkSvg(goldVals, gold < 0 ? 'neg' : 'gold')}
+            ${graph('goldRate', gold < 0 ? 'neg' : 'gold')}
           </div>
           <div class="hero catch" title="Capturas na sessão e taxa de capturas por abate. A curva mostra a variação de capturas por abate a cada 30 s.">
             <div class="hero-top"><span class="hero-lbl">${IC('pokeball')}Capturas</span>${trendHtml(trendOf(acc, 'capPerKill'))}</div>
             <div class="hero-val">${fmtCompact(caps)}<span class="hero-rate-pill" title="Capturas por abate">${capPctTxt} / abate</span></div>
             <div class="hero-sub">${kpcTxt}${capPerHour > 0 ? ` · ${fmtCompact(capPerHour)}/h` : ''}</div>
-            ${sparkSvg(capVals, 'catch')}
+            ${graph('capPerKill', 'catch')}
           </div>
           ${shiny ? `<div class="hero shiny${missed ? ' has-miss' : ''}" title="Shinies capturados e vistos nesta sessão.">
             <div class="hero-top"><span class="hero-lbl">${IC('sparkles')}Shinies</span></div>
@@ -214,8 +212,10 @@
             setStateClass($(`wv-slot-${acc}`), cls, flash);
             setStateClass(document.querySelector(`.pcard[data-acc="${acc}"]`), cls, flash);
             if (!tab) continue;
-            tab.dataset.statusMark = { 'st-error': '!', 'st-warn': '!', 'st-paused': 'Ⅱ', 'st-busy': '…', 'st-ok': '●', 'st-idle': '○' }[cls];
-            tab.setAttribute('aria-pressed', String(acc === activeAccount));
+            const mark = { 'st-error': '!', 'st-warn': '!', 'st-paused': 'Ⅱ', 'st-busy': '…', 'st-ok': '●', 'st-idle': '○' }[cls];
+            if (tab.dataset.statusMark !== mark) tab.dataset.statusMark = mark;
+            const pressed = String(acc === activeAccount);
+            if (tab.getAttribute('aria-pressed') !== pressed) tab.setAttribute('aria-pressed', pressed);
             const img = $(`tabSprite-${acc}`);
             const poke = s.activePokemon;
             if (img) {
@@ -229,11 +229,11 @@
             ];
             if (RUNNING.has(statusOf(acc))) lines.push(`${fmtCompact(st.xpPerHour)} XP/h · ${signed(st.netGoldPerHour)} ouro/h · ${Number(st.shiniesCaptured || 0)} shiny`);
             if (poke) lines.push(`${poke.name} Nv ${poke.level} · ${poke.hpPercent}% HP`);
+            for (const warning of s.modeWarnings || []) if (warning.title) lines.push(warning.title);
             const title = lines.join('\n');
-            if (tab.title !== title) {
-                tab.title = title;
-                tab.setAttribute('aria-label', lines.slice(0, 2).join(', '));
-            }
+            if (tab.title !== title) tab.title = title;
+            const label = lines.slice(0, 2).join(', ');
+            if (tab.getAttribute('aria-label') !== label) tab.setAttribute('aria-label', label);
         }
     }
 
@@ -244,6 +244,7 @@
         { id: 'shiny', label: 'Shiny', kinds: ['shiny', 'shiny-miss'] },
         { id: 'reward', label: 'Drops e bônus', kinds: ['reward'] },
         { id: 'farm', label: 'Hunt e loja', kinds: ['hunt', 'shop', 'prey'] },
+        { id: 'pvp', label: 'PvP', kinds: ['pvp'] },
         { id: 'live', label: 'Lives', kinds: ['live'] },
         { id: 'alert', label: 'Avisos', kinds: ['warn', 'error'] },
     ];
@@ -252,18 +253,60 @@
     let stagePrefs = LS.get('nexo.stagePrefs', { hidden: [], swapped: false, stacked: false });
     if (!stagePrefs || typeof stagePrefs !== 'object') stagePrefs = { hidden: [], swapped: false, stacked: false };
     if (!Array.isArray(stagePrefs.hidden)) stagePrefs.hidden = [];
-    const STAGE_SEC_LABELS = [
+    const MONITOR_SECTIONS = [
         ['poke', 'Pokémon'],
         ['kpis', 'KPIs'],
+        ['graphs', 'Gráficos'],
         ['events', 'Eventos'],
-        ['buffs', 'Buffs'],
+        ['buffs', 'Buffs das lives'],
         ['drops', 'Drops'],
+        ['pvp', 'Fila de PvP'],
     ];
+
+    function syncMonitorVisibility() {
+        document.documentElement.dataset.monitorHidden = stagePrefs.hidden.join(' ');
+        document.documentElement.toggleAttribute('data-monitor-empty', MONITOR_SECTIONS.every(([id]) => stagePrefs.hidden.includes(id)));
+        for (const acc of ACCOUNTS) applyStagePrefs(acc);
+    }
+
+    function wireMonitorVisibility() {
+        const menu = $('monitorDisplay');
+        const options = $('monitorDisplayOptions');
+        if (!menu || !options) return;
+        for (const [id, label] of MONITOR_SECTIONS) {
+            const row = document.createElement('label');
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.dataset.monitorSection = id;
+            checkbox.checked = !stagePrefs.hidden.includes(id);
+            row.append(checkbox, document.createTextNode(label));
+            options.append(row);
+        }
+        options.addEventListener('change', (event) => {
+            const checkbox = event.target;
+            const id = checkbox.dataset.monitorSection;
+            if (!id) return;
+            stagePrefs.hidden = checkbox.checked ? stagePrefs.hidden.filter((section) => section !== id) : [...stagePrefs.hidden, id];
+            LS.set('nexo.stagePrefs', stagePrefs);
+            syncMonitorVisibility();
+            for (const acc of ACCOUNTS) renderStageLive(acc);
+            renderPcardsExtra();
+            renderWvSummaries();
+        });
+        document.addEventListener('click', (event) => {
+            if (menu.open && !menu.contains(event.target)) menu.open = false;
+        });
+        menu.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape' || !menu.open) return;
+            menu.open = false;
+            menu.querySelector('summary')?.focus();
+        });
+        syncMonitorVisibility();
+    }
+
     const STAGE_HTML = `
       <dl class="overview-summary sl-account-summary" aria-label="Resumo da conta"></dl>
       <div class="sl-custom-bar">
-        <span class="sl-cb-lbl">Exibir:</span>
-        ${STAGE_SEC_LABELS.map(([id, lbl]) => `<button type="button" class="sl-cb-btn" data-sl-vis="${id}" aria-pressed="true">${lbl}</button>`).join('')}
         <button type="button" class="sl-cb-btn" data-sl-opt="swap" aria-pressed="false" title="Inverte Eventos e Buffs/Drops de lado">Inverter</button>
         <button type="button" class="sl-cb-btn" data-sl-opt="stack" aria-pressed="false" title="Alterna entre 2 colunas ou 1 coluna">1 coluna</button>
       </div>
@@ -286,7 +329,7 @@
       </div>
       <div class="sl-bottom">
         <div class="sl-col">
-          <div class="sl-ev-head"><h4>${IC('activity')}Últimos eventos</h4><div class="sl-ev-filter" role="group" aria-label="O que aparece aqui">${EV_FILTERS.map((f) => `<button type="button" data-ev-f="${f.id}" aria-pressed="false">${f.label}</button>`).join('')}<button type="button" class="ev-size" data-ev-size title="Altura do card (clique para alternar)"></button></div></div>
+          <div class="sl-ev-head"><h4>${IC('activity')}Últimos eventos</h4><div class="sl-ev-filter" role="group" aria-label="O que aparece aqui">${EV_FILTERS.map((f) => `<button type="button" data-ev-f="${f.id}" aria-pressed="false">${f.label}</button>`).join('')}</div></div>
           <ul class="sl-events"></ul>
         </div>
         <div class="sl-col sl-side">
@@ -322,33 +365,7 @@
         }
         return out;
     }
-    // Altura do card: auto (preenche) / compacto / médio / alto. Fica salvo.
-    const EV_SIZES = [['auto', 'Altura: auto'], ['s', 'Altura: baixa'], ['m', 'Altura: média'], ['l', 'Altura: alta']];
-    let evSize = LS.get('nexo.stageEvSize', 'auto');
-    if (!EV_SIZES.some((x) => x[0] === evSize)) evSize = 'auto';
-    function applyEvSize() {
-        document.documentElement.dataset.evHeight = evSize;
-        const label = EV_SIZES.find((x) => x[0] === evSize)[1];
-        document.querySelectorAll('button[data-ev-size]').forEach((b) => { b.textContent = label; });
-    }
-    applyEvSize();
     document.addEventListener('click', (ev) => {
-        if (!ev.target.closest?.('button[data-ev-size]')) return;
-        evSize = EV_SIZES[(EV_SIZES.findIndex((x) => x[0] === evSize) + 1) % EV_SIZES.length][0];
-        LS.set('nexo.stageEvSize', evSize);
-        applyEvSize();
-    });
-    document.addEventListener('click', (ev) => {
-        const slVis = ev.target.closest?.('[data-sl-vis]');
-        if (slVis) {
-            const k = slVis.dataset.slVis;
-            stagePrefs.hidden = stagePrefs.hidden.includes(k)
-                ? stagePrefs.hidden.filter((x) => x !== k)
-                : [...stagePrefs.hidden, k];
-            LS.set('nexo.stagePrefs', stagePrefs);
-            for (const acc of ACCOUNTS) applyStagePrefs(acc);
-            return;
-        }
         const slOpt = ev.target.closest?.('[data-sl-opt]');
         if (slOpt) {
             if (slOpt.dataset.slOpt === 'swap') stagePrefs.swapped = !stagePrefs.swapped;
@@ -371,11 +388,8 @@
     function applyStagePrefs(acc) {
         const host = $(`stageLive-${acc}`);
         if (!host) return;
-        for (const [id] of STAGE_SEC_LABELS) {
-            const hidden = stagePrefs.hidden.includes(id);
-            host.classList.toggle(`sl-hide-${id}`, hidden);
-            const btn = host.querySelector(`[data-sl-vis="${id}"]`);
-            if (btn) btn.setAttribute('aria-pressed', hidden ? 'false' : 'true');
+        for (const [id] of MONITOR_SECTIONS) {
+            host.classList.toggle(`sl-hide-${id}`, stagePrefs.hidden.includes(id));
         }
         host.classList.toggle('sl-swapped', Boolean(stagePrefs.swapped));
         host.classList.toggle('sl-stacked', Boolean(stagePrefs.stacked));
@@ -385,6 +399,7 @@
         if (stBtn) stBtn.setAttribute('aria-pressed', stagePrefs.stacked ? 'true' : 'false');
     }
     function renderStageLive(acc) {
+        if (viewMode !== 'grid' && (viewMode !== 'split' || acc !== activeAccount)) return;
         const host = $(`stageLive-${acc}`);
         const ph = $(`wv-ph-${acc}`);
         if (!host || !ph) return;
@@ -396,20 +411,29 @@
         if (!host.dataset.built) {
             host.dataset.built = '1';
             host.innerHTML = STAGE_HTML;
+            applyStagePrefs(acc);
         }
-        applyStagePrefs(acc);
         const q = (sel) => host.querySelector(sel);
         const st = s.stats || {};
         const poke = s.activePokemon;
         renderAccountSummary(q('.sl-account-summary'), s);
-        host.querySelectorAll('[data-ev-f]').forEach((b) => b.setAttribute('aria-pressed', evFilter.includes(b.dataset.evF) ? 'true' : 'false'));
+        host.querySelectorAll('[data-ev-f]').forEach((b) => {
+            const pressed = String(evFilter.includes(b.dataset.evF));
+            if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed);
+        });
         const img = q('.sl-sprite');
         setPokemonSpriteImg(img, poke?.speciesId, poke?.shiny, poke?.spriteDex, poke?.name);
         const hp = poke ? Math.max(0, Math.min(100, Number(poke.hpPercent || 0))) : 0;
-        q('.sl-ring').style.setProperty('--hp', `${hp}`);
-        q('.sl-ring').className = `sl-ring ${hp > 50 ? 'ok' : hp > 20 ? 'mid' : 'low'}`;
-        q('.sl-poke-name').textContent = poke ? `${poke.name}${poke.shiny ? ' ★' : ''} · Nv ${poke.level}` : 'Aguardando Pokémon';
-        q('.sl-poke-hp').textContent = poke ? `${fmtNum(poke.hp)} / ${fmtNum(poke.maxHp)} HP` : '';
+        const ring = q('.sl-ring');
+        const ringClass = `sl-ring ${hp > 50 ? 'ok' : hp > 20 ? 'mid' : 'low'}`;
+        if (ring.style.getPropertyValue('--hp') !== String(hp)) ring.style.setProperty('--hp', String(hp));
+        if (ring.className !== ringClass) ring.className = ringClass;
+        const name = poke ? `${poke.name}${poke.shiny ? ' ★' : ''} · Nv ${poke.level}` : 'Aguardando Pokémon';
+        const hpText = poke ? `${fmtNum(poke.hp)} / ${fmtNum(poke.maxHp)} HP` : '';
+        const nameEl = q('.sl-poke-name');
+        const hpEl = q('.sl-poke-hp');
+        if (nameEl.textContent !== name) nameEl.textContent = name;
+        if (hpEl.textContent !== hpText) hpEl.textContent = hpText;
         const set = (k, v) => { const el = host.querySelector(`[data-k="${k}"]`); if (el && el.innerHTML !== v) el.innerHTML = v; };
         const fmtSlUptime = (sec) => {
             const sn = Math.max(0, Math.floor(Number(sec) || 0));
@@ -421,13 +445,15 @@
         set('xp', fmtCompact(st.xpPerHour));
         set('gold', signed(st.netGoldPerHour));
         host.querySelector('.sl-kpi.gold').classList.toggle('neg', Number(st.netGoldPerHour || 0) < 0);
-        set('xpSpark', sparkSvg(hist[acc].map((p) => p.xpRate), 'xp'));
-        set('goldSpark', sparkSvg(hist[acc].map((p) => p.goldRate), 'gold'));
         const slCapPctVal = Number(st.kills || 0) > 0 ? `${String(st.capturePerKillPct || 0).replace('.', ',')}%` : '-';
         const capPerHour = Number(st.uptimeSec || 0) > 0 ? Math.round((Number(st.captures || 0)) / (Number(st.uptimeSec) / 3600)) : 0;
         set('captures', fmtCompact(st.captures));
         set('capturesSub', `${slCapPctVal}/abate${capPerHour > 0 ? ` · ${fmtCompact(capPerHour)}/h` : ''}`);
-        set('capSpark', sparkSvg(hist[acc].map((p) => p.capPerKill), 'catch'));
+        if (!stagePrefs.hidden.includes('graphs') && !stagePrefs.hidden.includes('kpis')) {
+            set('xpSpark', sparkSvg(hist[acc].map((p) => p.xpRate), 'xp'));
+            set('goldSpark', sparkSvg(hist[acc].map((p) => p.goldRate), 'gold'));
+            set('capSpark', sparkSvg(hist[acc].map((p) => p.capPerKill), 'catch'));
+        }
         set('kills', fmtCompact(st.kills));
         set('killsSub', `${String(st.killsPerMin || 0).replace('.', ',')}/min · ${st.avgKillSec ? `${String(st.avgKillSec).replace('.', ',')}s cada` : '-'}`);
         set('shiny', `${Number(st.shiniesCaptured || 0)}<small> / ${Number(st.shiniesSeen || 0)}</small>`);
@@ -442,7 +468,6 @@
             `<span>Bolas/cap.: <b>${ballPerCapTxt}</b></span>` +
             `<span>Ativo: <b>${fmtSlUptime(st.uptimeSec)}</b></span>`
         );
-        host.querySelectorAll('button[data-ev-size]:empty').forEach((b) => { b.textContent = EV_SIZES.find((x) => x[0] === evSize)[1]; });
         syncBuffViewButtons(host);
         const bbox = q('.sl-buffs');
         const bHtml = buffView === 'detalhe'
@@ -454,7 +479,7 @@
             bbox.className = `sl-buffs ${buffView === 'detalhe' ? 'buff-manager' : 'pbuffs-host'}`;
             bbox.innerHTML = bHtml || '<span class="hint-text">Sem dados das lives ainda.</span>';
         }
-        const drops = (s.drops?.featured || []).filter((d) => d.qty > 0).slice(0, 10);
+        const drops = (s.drops?.featured || []).filter((d) => d.qty > 0).slice(0, 3);
         const dropSig = drops.map((d) => `${d.key}:${d.qty}`).join(',') || '-';
         const dbox = q('.sl-drops');
         if (dbox.dataset.sig !== dropSig) {
@@ -466,7 +491,7 @@
                 }).join('')
                 : '<span class="hint-text">Nenhum drop ainda nesta sessão.</span>';
         }
-        const evs = recentEvents(acc, 40);
+        const evs = recentEvents(acc, 4);
         const evSig = evs.map((e) => e.id).join(',') + Math.floor(Date.now() / 30_000);
         const ul = q('.sl-events');
         const accColor = window.nexoIcons?.accountAccent?.(acc) || 'azul';
@@ -984,6 +1009,7 @@
         ['live', 'Lives'],
         ['reward', 'Drops & Marcos'],
         ['farm', 'Farm & Hunt'],
+        ['pvp', 'PvP'],
         ['warn', 'Avisos'],
         ['error', 'Erros'],
     ];
@@ -992,6 +1018,9 @@
     function classifyLogEntry(entry = {}) {
         const k = String(entry.kind || 'info');
         const txt = String(entry.text || '');
+        if (/^PvP[:\s]/i.test(txt) && (k === 'info' || k === 'ok')) {
+            return { vKind: 'pvp', cats: ['pvp'], tag: 'PvP', icon: 'swords', cleanText: txt.replace(/^PvP:\s*/i, '') };
+        }
         if (k === 'shiny') {
             return { vKind: 'shiny', cats: ['shiny'], tag: 'SHINY', icon: 'sparkles', cleanText: txt };
         }
@@ -1152,7 +1181,8 @@
             }
             rows.push({ ...l, ts: lastTs, meta, count: reps, firstTs: l.ts });
         }
-        const shown = (state.scope === 'all' ? groupAcrossAccounts(rows) : rows).slice(-300).reverse();
+        const shown = (state.scope === 'all' ? groupAcrossAccounts(rows) : rows)
+            .slice(host.id === 'logViewDock' ? -14 : -300).reverse();
         const list = host.querySelector('.log-list');
         const hl = (t) => {
             const safe = escapeHtml(t);
@@ -1222,7 +1252,7 @@
             dock.setAttribute('aria-label', 'Atividade fixa');
             dock.innerHTML = `<div class="dock-gutter" title="Arraste para mudar a largura"></div>
               <header class="dock-head"><span>${IC('activity')}Atividade</span>
-                <button type="button" class="icon-btn" data-dock-act="popout" title="Soltar numa janela" aria-label="Soltar a Atividade numa janela">${IC('external')}</button>
+                <button type="button" class="btn sm" data-dock-act="popout" title="Abrir o histórico em outra janela">Histórico ${IC('external')}</button>
                 <button type="button" class="icon-btn" data-dock-act="close" title="Desafixar (tecla A)" aria-label="Desafixar a Atividade">${IC('x')}</button></header>
               <div class="log-view" id="logViewDock"></div>`;
             ws.append(dock);
@@ -1230,7 +1260,7 @@
                 const b = ev.target.closest('[data-dock-act]');
                 if (!b) return;
                 if (b.dataset.dockAct === 'close') setActivityPinned(false);
-                if (b.dataset.dockAct === 'popout') { void window.pokeHub.popout?.('activity', activeAccount); setActivityPinned(false); }
+                if (b.dataset.dockAct === 'popout') void window.pokeHub.popout?.('activity', activeAccount);
             });
             wireDockGutter(dock);
             logViews.delete('dock');
@@ -2383,7 +2413,7 @@
             const list = hist[acc];
             const spark = extra.querySelector('.pcard-spark');
             const sparkSig = `${list.length}|${list[list.length - 1]?.t || 0}`;
-            if (spark.dataset.sig !== sparkSig) {
+            if (!stagePrefs.hidden.includes('graphs') && !stagePrefs.hidden.includes('kpis') && spark.dataset.sig !== sparkSig) {
                 spark.dataset.sig = sparkSig;
                 spark.innerHTML = `<span>${IC('zap')}XP/h</span>${sparkSvg(list.map((p) => p.xpRate), 'xp')}<span>${IC('coins')}Lucro/h</span>${sparkSvg(list.map((p) => p.goldRate), 'gold')}`;
             }
@@ -2399,7 +2429,7 @@
                 ul.innerHTML = evs.map((e) => {
                     const meta = classifyLogEntry(e);
                     return `<li class="ev ${esc(meta.vKind)}" data-acc="${acc}" data-acc-color="${esc(accColor)}">${IC(meta.icon)}<span class="ev-text">${escapeHtml(meta.cleanText)}</span><time>${relTime(e.ts)}</time></li>`;
-                }).join('') || '<li class="ev empty">Sem eventos ainda.</li>';
+                }).join('') || '<li class="ev empty">Nenhum evento dos tipos selecionados.</li>';
             }
         }
     }
@@ -2413,6 +2443,7 @@
     }
 
     function renderWvSummaries() {
+        if (document.documentElement.hasAttribute('data-monitor-empty')) return;
         for (const acc of ACCOUNTS) {
             const box = $(`wv-summary-${acc}`);
             if (!box || box.hidden) continue;
@@ -2435,6 +2466,7 @@
             const url = pkDex > 0 ? pokemonSpriteUrl(pk.speciesId, Boolean(pk.shiny), pkDex, pk.name) : '';
             const curDock = box.closest('.wv-slot')?.dataset?.summaryDock || 'right';
             const density = box.dataset.sumDensity === 'full' ? 'full' : 'compact';
+            const graphs = !stagePrefs.hidden.includes('graphs') && !stagePrefs.hidden.includes('kpis');
             const hd = density === 'full' ? heroData(acc) : null;
             const pvpm = s.gameIntel?.pvpMeta;
             const pvpMon = pvpm?.monitor;
@@ -2442,7 +2474,7 @@
             const showPvp = density === 'full' && pvpQueued;
 
             const sig = [
-                acc, curDock, density,
+                acc, curDock, density, graphs,
                 pk?.speciesId, pk?.shiny, pk?.name, pk?.level, pk?.hp, pk?.maxHp, pct, xpPct === null ? '' : Math.round(xpPct * 2),
                 st.xpPerHour, profitH, st.kills, st.captures, st.shiniesCaptured,
                 st.avgKillSec, st.capturePerKillPct,
@@ -2469,7 +2501,7 @@
 
             const capPctStr = st.kills > 0 ? `${String(st.capturePerKillPct || 0).replace('.', ',')}%` : '-';
             const pokeHtml = `
-              <div class="wv-sum-poke">
+              <div class="wv-sum-poke" data-monitor-block="poke">
                 <div class="wv-sum-sprite${pk?.shiny ? ' shiny' : ''}">${url ? `<img src="${esc(url)}" alt="" data-sprite-dex="${pkDex}" data-sprite-shiny="${pk?.shiny ? '1' : '0'}" data-sprite-step="0" data-sprite-fallback-text="?" />` : '?'}</div>
                 <div class="wv-sum-poke-info">
                   <div class="wv-sum-poke-name">${pk ? `${pk.shiny ? '★ ' : ''}${escapeHtml(pk.name)} Nv ${pk.level}` : 'Aguardando Pokémon'}</div>
@@ -2480,11 +2512,6 @@
                 </div>
               </div>`;
 
-            const sparkHtml = `<div class="wv-sum-spark">
-              <span>${IC('zap')}XP/h</span>${sparkSvg(list.map((p) => p.xpRate), 'xp')}
-              <span>${IC('coins')}Lucro/h</span>${sparkSvg(list.map((p) => p.goldRate), 'gold')}
-            </div>`;
-
             if (density === 'compact') {
                 const compactTiles = [
                     ['XP/h', fmtCompact(st.xpPerHour), ''],
@@ -2492,20 +2519,24 @@
                     ['Capturas', `${fmtNum(st.captures)}${capPctStr !== '-' ? ` (${capPctStr})` : ''}`, ''],
                     ['Shinies', fmtNum(st.shiniesCaptured), ''],
                 ];
-                const kpisHtml = `<dl class="wv-sum-kpis">${compactTiles.map(([k, v, cls]) =>
+                const kpisHtml = `<dl class="wv-sum-kpis" data-monitor-block="kpis">${compactTiles.map(([k, v, cls]) =>
                     `<div${cls ? ` class="${cls}"` : ''}><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd></div>`
                 ).join('')}</dl>`;
-                const metaHtml = `<div class="wv-sum-compact-meta">Abates: <b>${fmtNum(st.kills)}</b> · Ativo: <b data-sum-uptime>${uptimeTxt}</b></div>`;
-                box.innerHTML = pokeHtml + kpisHtml + metaHtml + sparkHtml;
+                const metaHtml = `<div class="wv-sum-compact-meta" data-monitor-block="kpis">Abates: <b>${fmtNum(st.kills)}</b> · Ativo: <b data-sum-uptime>${uptimeTxt}</b></div>`;
+                const sparkHtml = graphs ? `<div class="wv-sum-spark" data-monitor-block="graphs kpis">
+                  <span>${IC('zap')}XP/h</span>${sparkSvg(list.map((p) => p.xpRate), 'xp')}
+                  <span>${IC('coins')}Lucro/h</span>${sparkSvg(list.map((p) => p.goldRate), 'gold')}
+                </div>` : '';
+                box.innerHTML = `<div class="monitor-summary">${pokeHtml}${kpisHtml}${metaHtml}${sparkHtml}</div>`;
                 continue;
             }
 
             const tiles = [
                 ['XP/h', fmtCompact(st.xpPerHour), ''],
                 ['Lucro/h', signed(profitH), profitH < 0 ? 'neg' : ''],
-                ['Abates', fmtNum(st.kills), ''],
                 ['Capturas', fmtNum(st.captures), ''],
                 ['Shinies', fmtNum(st.shiniesCaptured), ''],
+                ['Abates', fmtNum(st.kills), ''],
                 ['Tempo/abate', st.avgKillSec > 0 ? `${String(st.avgKillSec).replace('.', ',')}s` : '-', ''],
                 ['Cap./abate', capPctStr, ''],
                 ['Ativo', uptimeTxt, 'uptime'],
@@ -2513,21 +2544,21 @@
 
             // Os oito números ficam só para o resumo em miniatura (mostrado quando a tela é baixa);
             // na visão completa quem aparece são os cards grandes e os três números de apoio.
-            const kpisHtml = `<dl class="wv-sum-kpis wv-sum-kpis-mini">${tiles.map(([k, v, cls]) =>
+            const kpisHtml = `<dl class="wv-sum-kpis wv-sum-kpis-mini" data-monitor-block="kpis">${tiles.map(([k, v, cls]) =>
                 `<div${cls ? ` class="${cls}"` : ''}><dt>${escapeHtml(k)}</dt><dd${cls === 'uptime' ? ' data-sum-uptime' : ''}>${escapeHtml(String(v))}</dd></div>`
             ).join('')}</dl>`;
 
-            const dropsHtml = `<div class="wv-sum-drops">${hitDrops.length
+            const dropsHtml = `<div class="wv-sum-drops" data-monitor-block="drops">${hitDrops.length
                 ? `Drops: ${hitDrops.map((d) => `${escapeHtml(d.name)} x${d.qty}`).join(' · ')}`
                 : 'Drops da sessão: nenhum ainda'}</div>`;
 
             const buffsSection = buffs
-                ? `<div class="pcard-buffs wv-sum-buffs">${buffs}</div>`
+                ? `<div class="pcard-buffs wv-sum-buffs" data-monitor-block="buffs">${buffs}</div>`
                 : '';
 
             const killsPerMin = Number(st.uptimeSec || 0) > 0 ? (Number(st.kills || 0) / (Number(st.uptimeSec) / 60)) : 0;
-            const heroBlock = `<div class="hero-kpis wv-sum-hero">${heroHtml(hd, { shiny: false })}</div>`;
-            const chipsHtml = `<dl class="wv-sum-chips">
+            const heroBlock = `<div class="hero-kpis wv-sum-hero" data-monitor-block="kpis">${heroHtml(hd, { shiny: false, graphs })}</div>`;
+            const chipsHtml = `<dl class="wv-sum-chips" data-monitor-block="kpis">
               <div class="chip green"><dt>${IC('swords')}Abates</dt><dd>${fmtNum(st.kills)}</dd><small>${killsPerMin > 0 ? `${killsPerMin.toFixed(1).replace('.', ',')}/min` : '&nbsp;'}</small></div>
               <div class="chip sky"><dt>${IC('activity')}Tempo</dt><dd>${st.avgKillSec > 0 ? `${String(st.avgKillSec).replace('.', ',')}s` : '-'}</dd><small>por abate</small></div>
               <div class="chip shiny" title="Shinies capturados e vistos nesta sessão."><dt>${IC('sparkles')}Shinies</dt><dd>${fmtNum(st.shiniesCaptured)}</dd><small>${fmtNum(st.shiniesSeen || 0)} vistos</small></div>
@@ -2542,19 +2573,19 @@
                 const score = pvpMon?.games > 0
                     ? `<span class="pvp-score" title="${recent ? `Últimas partidas: ${recent}. ` : ''}Saldo: ${net >= 0 ? '+' : ''}${Math.round(net)} PR">${fmtNum(pvpMon.wins)}V ${fmtNum(pvpMon.losses)}D</span>`
                     : '';
-                pvpHtml = `<div class="wv-sum-pvp">
+                pvpHtml = `<div class="wv-sum-pvp" data-monitor-block="pvp">
                   <span class="pvp-ttl">${IC('swords')}PvP</span>${pvpMon?.rankLabel ? `<b class="pvp-rank">${escapeHtml(pvpMon.rankLabel)}</b>` : ''}${pvpPr > 0 ? `<b class="pvp-pr">${fmtNum(pvpPr)} PR</b>` : ''}${score}<span class="pvp-pill on">Na fila</span>
                 </div>`;
             }
 
             const accColor = window.nexoIcons?.accountAccent?.(acc) || 'azul';
-            const eventsHtml = `<div class="wv-sum-sec wv-sum-sec-events">Eventos recentes</div><ul class="wv-sum-events">${evs.map((e) => {
+            const eventsHtml = `<div class="monitor-events" data-monitor-block="events"><div class="wv-sum-sec wv-sum-sec-events">Eventos recentes</div><ul class="wv-sum-events">${evs.map((e) => {
                 const meta = classifyLogEntry(e);
                 return `<li class="ev ${esc(meta.vKind)}" data-acc="${acc}" data-acc-color="${esc(accColor)}">${IC(meta.icon)}<span class="ev-text">${escapeHtml(meta.cleanText)}</span><time>${relTime(e.ts)}</time></li>`;
-            }).join('') || '<li class="ev empty">Sem eventos ainda.</li>'}</ul>`;
+            }).join('') || '<li class="ev empty">Nenhum evento dos tipos selecionados.</li>'}</ul></div>`;
 
             // Hierarquia: Pokémon (grande) > cards de XP/lucro/capturas > faixa fina de buffs > apoio (chips, PvP, drops) > eventos.
-            box.innerHTML = pokeHtml + heroBlock + buffsSection + chipsHtml + pvpHtml + dropsHtml + kpisHtml + eventsHtml;
+            box.innerHTML = `<div class="monitor-summary">${pokeHtml}${kpisHtml}${heroBlock}${chipsHtml}${pvpHtml}${buffsSection}${dropsHtml}${eventsHtml}</div>`;
         }
     }
 
@@ -3223,7 +3254,12 @@
         afterRender,
         onSubtab,
         onViewMode: () => { setPopover('more', false); },
-        afterViewMode: () => { buildDock(); if (viewMode === 'grid') applyGridLayout(); renderWvSummaries(); },
+        afterViewMode: () => {
+            buildDock();
+            if (viewMode === 'grid') applyGridLayout();
+            for (const acc of ACCOUNTS) renderStageLive(acc);
+            renderWvSummaries();
+        },
         renderWvSummaries,
         syncMenuState,
         onConfigDirty,
@@ -3240,6 +3276,7 @@
     // ===== ligação dos controles =====
     function wire() {
         if (POPOUT) setupPopout();
+        wireMonitorVisibility();
         installTips();
         document.addEventListener('keydown', onKey);
         document.addEventListener('click', (ev) => {

@@ -197,12 +197,24 @@ test('gui-server: getSnapshot com includeCatalogs=false e lite=true omite catalo
             assert.ok(fullSnap.xpTrainer.availablePokemons.length >= 2);
 
             const liteSnap = controller.getSnapshot({ includeHunts: false, advisorLists: false, includeCatalogs: false, lite: true });
+            for (const type of ['raid', 'showdown']) {
+                const event = fullSnap.gameIntel.upcomingEvents[type];
+                assert.deepEqual(liteSnap.gameIntel.upcomingEvents[type], event ? {
+                    startsAt: event.startsAt, endsAt: event.endsAt, active: event.active, inscrito: event.inscrito,
+                } : null);
+            }
             assert.equal(liteSnap.sniper.catalogVersion, fullSnap.sniper.catalogVersion);
             assert.equal(liteSnap.sniper.marketItems, undefined);
             assert.equal(liteSnap.sniper.marketSpecies, undefined);
+            assert.deepEqual(liteSnap.browserProfiles, []);
             assert.deepEqual(liteSnap.xpTrainer.availablePokemons, []);
+            assert.deepEqual(liteSnap.gameIntel.outlandTier.tiers, []);
             assert.deepEqual(liteSnap.gameIntel.evolutionDexReady, []);
             assert.deepEqual(liteSnap.gameIntel.bestiary.species, []);
+            assert.equal(liteSnap.gameIntel.teamBuilder, null);
+            assert.equal(liteSnap.gameIntel.pvpMeta.modeFormations, undefined);
+            assert.ok(Array.isArray(fullSnap.gameIntel.outlandTier.tiers) && fullSnap.gameIntel.outlandTier.tiers.length > 0);
+            assert.ok(JSON.stringify(liteSnap).length < JSON.stringify(fullSnap).length);
             assert.equal(liteSnap.trainer.nick, 'PerfTester');
 
             const catalogs = controller.getSniperCatalogs();

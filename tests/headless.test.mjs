@@ -4696,7 +4696,15 @@ test('wave2: frames recebidos, gameIntel completo, gym-lost, sessionRolls e prob
 
         hooks.onFrame(JSON.stringify({ t: 'market', aba: 'itens', resumo: { 70017: { minGold: 800 } } }));
         hooks.onFrame(JSON.stringify({ t: 'ginasio', bonusPct: 25, podios: [{ tipo: 'FIRE', pos: 1 }, { tipo: 'FLYING', pos: 2 }] }));
+        hooks.onFrame(JSON.stringify({ t: 'ginasio', cooldownAte: t0 }));
+        hooks.onFrame(JSON.stringify({ t: 'estado', estado: { guildBonusPct: 0, ginasioBonusPct: null } }));
+        const gymAfterPartialUpdate = controller.getSnapshot({ lite: true }).gameIntel.gyms;
+        assert.deepEqual(gymAfterPartialUpdate, { activeBuffPct: 25, lastLoss: null });
         hooks.onFrame(JSON.stringify({ t: 'ginasio', bonusPct: 10, podios: [{ tipo: 'FLYING', pos: 2 }] }));
+        const confirmedGymLoss = controller.getSnapshot({ lite: true }).gameIntel.gyms.lastLoss;
+        assert.match(confirmedGymLoss.detail, /25% para 10%/);
+        hooks.onFrame(JSON.stringify({ t: 'ginasio', bonusPct: 10 }));
+        assert.deepEqual(controller.getSnapshot({ lite: true }).gameIntel.gyms.lastLoss, confirmedGymLoss);
         hooks.onFrame(JSON.stringify({ t: 'raid.info', boss: 'Rayquaza', hp: 100000 }));
         hooks.onFrame(JSON.stringify({ t: 'raid.fichas', fichas: [{ nick: 'IntelW2', dano: 5000 }] }));
         hooks.onFrame(JSON.stringify({ t: 'treino.resultado', vencedor: 'Charizard', rounds: 4, resumo: 'Charizard venceu em 4 rounds' }));
@@ -4723,6 +4731,7 @@ test('wave2: frames recebidos, gameIntel completo, gym-lost, sessionRolls e prob
         assert.equal(intel.safari.bonusAddedMin, 60);
         assert.equal(intel.safari.totalDurationMin, 420);
         assert.equal(intel.gyms.recommendedType, 'FIRE');
+        assert.deepEqual(intel.gyms.lastLoss, confirmedGymLoss);
         assert.equal(intel.pvpMeta.team[0].bst, 534);
         assert.equal(intel.pvpMeta.team[0].tmElemental, true);
         assert.equal(intel.pvpMeta.team[0].tmFisico, true);

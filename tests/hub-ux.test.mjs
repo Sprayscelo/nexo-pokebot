@@ -431,6 +431,8 @@ test('ações da Grade conectam, reconectam, retomam e abrem o jogo da conta ind
     for (const [index, label] of actions.entries()) {
         const selector = `[data-slot-act="primary"][data-slot="${index + 1}"]`;
         assert.equal(element(selector).textContent, label);
+        assert.ok(element(selector).closest('.wv-bar'));
+        assert.equal(element(`[data-slot-act="game"][data-slot="${index + 1}"]`).hidden, label === 'Abrir jogo');
         await click(selector);
     }
     assert.deepEqual(calls, [
@@ -439,6 +441,32 @@ test('ações da Grade conectam, reconectam, retomam e abrem o jogo da conta ind
         { action: 'start', account: 3, payload: {} },
         { action: 'attach-webview', account: 4 },
     ]);
+});
+
+test('Destaque 1+3 segue a conta ativa e permite destacar outra sem mudar a ordenação', async (t) => {
+    const fixture = savedAccounts();
+    fixture[3].trainer.level = 100;
+    const { element, click, change } = await mountHub(t, fixture);
+    await click('[data-view="grid"]');
+    await change('#accSortSelect', 'level');
+    await click('.acc-tab[data-acc="2"]');
+    await click('[data-grid-layout="focus"]');
+    assert.ok(element('#wv-slot-2').classList.contains('grid-featured'));
+    assert.equal(element('#wv-slot-2').style.gridColumn, '1');
+    assert.ok(element('[data-slot-act="feature"][data-slot="2"]').disabled);
+
+    const trigger = element('#wv-slot-4 .wv-options-trigger');
+    const menu = element('#' + trigger.getAttribute('popovertarget'));
+    assert.equal(menu.getAttribute('popover'), 'auto');
+    await click('#wv-slot-4 [data-slot-act="feature"]');
+    assert.ok(element('.acc-tab[data-acc="4"]').classList.contains('active'));
+    assert.ok(element('#wv-slot-4').classList.contains('grid-featured'));
+    assert.equal(element('#wv-slot-4').style.gridColumn, '1');
+    assert.equal(element('#accSortSelect').value, 'level');
+
+    await click('[data-grid-layout="cols"]');
+    assert.equal(element('#wv-slot-3').style.gridColumn, '1');
+    assert.equal(element('#wv-slot-4').classList.contains('grid-featured'), false);
 });
 
 test('falha ao abrir jogo informa a conta afetada e permite nova tentativa', async (t) => {
@@ -491,6 +519,28 @@ test('Aparência altera o tema do Hub e cor de destaque se aplica apenas à cont
     assert.equal(window.nexoIcons.accountAccent(2), 'rosa');
     assert.equal(window.nexoIcons.accountAccent(1), activeAccent);
     assert.equal(element('.acc-tab.active').dataset.acc, '1');
+});
+
+test('Exibir dados controla os KPIs nas telas das contas e guarda a preferência', async (t) => {
+    const { window, element, click, change } = await mountHub(t);
+    await click('[data-view="grid"]');
+    await click('#monitorDisplay summary');
+    const kpis = '[data-monitor-section="kpis"]';
+    assert.equal(element('#monitorDisplay').open, true);
+    assert.equal(element(kpis).checked, true);
+
+    await change(kpis, false);
+    assert.equal(window.document.documentElement.dataset.monitorHidden, 'kpis');
+    assert.deepEqual(JSON.parse(window.localStorage.getItem('nexo.stagePrefs')).hidden, ['kpis']);
+    assert.equal(element('#stageLive-1').classList.contains('sl-hide-kpis'), true);
+
+    await click('[data-view="panels-grid"]');
+    assert.equal(element('#monitorDisplay').open, false);
+    assert.equal(element(kpis).checked, false);
+    await click('#monitorDisplay summary');
+    await change(kpis, true);
+    assert.equal(window.document.documentElement.dataset.monitorHidden, '');
+    assert.deepEqual(JSON.parse(window.localStorage.getItem('nexo.stagePrefs')).hidden, []);
 });
 
 test('a faixa compacta de PvP aparece e some com a fila mesmo quando o PR fica igual', async (t) => {

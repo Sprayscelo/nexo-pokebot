@@ -285,7 +285,7 @@
       <div class="wb-group" data-wb="grid" role="group" aria-label="Layout da grade">
         <span class="grid-tb-label">Layout</span>
         <button type="button" class="grid-tb-btn" data-grid-layout="2x2" title="Quatro telas iguais">2x2</button>
-        <button type="button" class="grid-tb-btn" data-grid-layout="focus" title="A primeira tela grande e as outras empilhadas ao lado">Destaque 1+3</button>
+        <button type="button" class="grid-tb-btn" data-grid-layout="focus" title="A conta selecionada fica em destaque e as outras ficam ao lado">Destaque 1+3</button>
         <button type="button" class="grid-tb-btn" data-grid-layout="cols" title="Todas lado a lado">Colunas</button>
         <button type="button" class="grid-tb-btn" data-grid-layout="rows" title="Todas empilhadas">Linhas</button>
       </div>
@@ -308,6 +308,10 @@
           <option value="name">Nome (A-Z)</option>
         </select>
       </div>
+      <details class="monitor-display" id="monitorDisplay">
+        <summary class="grid-tb-btn">Exibir dados</summary>
+        <fieldset id="monitorDisplayOptions"><legend>Dados nas telas das contas</legend></fieldset>
+      </details>
       <div class="wb-group" id="gridHiddenWrap" data-wb="grid" hidden>
         <span class="grid-tb-label">Ocultas</span>
         <span class="grid-tb-chips" id="gridHiddenChips"></span>
@@ -1537,19 +1541,25 @@
             <div class="wv-bar-left">
               <span class="wv-grip grid-only" title="Arraste para trocar de lugar" aria-hidden="true" data-icon="grip"></span>
               <span class="acc-dot" id="slotDot-1"></span>
+              <span class="wv-account-number" aria-hidden="true">1</span>
               <span class="wv-title" id="slotTitle-1">Conta 1</span>
               <span class="wv-hunt" id="slotHunt-1"></span>
             </div>
             <div class="wv-bar-actions">
-              <button type="button" class="btn sm" data-slot-act="summary" data-slot="1" title="Mostrar ou ocultar o resumo desta conta">Resumo</button>
-              <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="1" id="slotAudio-1" hidden>Mudo</button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="focus" data-slot="1" title="Focar nesta conta" aria-label="Focar na Conta 1" data-icon="crosshair"></button>
-              <button type="button" class="btn sm icon-btn grid-only" data-open-settings="automation" data-settings-account="1" title="Configurar conta" aria-label="Configurar Conta 1" data-icon="sliders"></button>
-              <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="1" title="Escala da interface do jogo (clique para alternar: Auto, 50, 60, 70, 80, 100%)" aria-label="Escala da interface do jogo da Conta 1" hidden>70%</button>
-              <button type="button" class="btn sm icon-btn" data-slot-act="reload" data-slot="1" title="Recarregar o jogo" aria-label="Recarregar o jogo da Conta 1" data-icon="refresh" hidden></button>
-              <button type="button" class="btn sm teal grid-only" data-slot-act="toggle" data-slot="1">Abrir no Embutido</button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="max" data-slot="1" title="Maximizar esta tela" aria-label="Maximizar a tela da Conta 1"></button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="hide" data-slot="1" title="Ocultar esta tela da grade" aria-label="Ocultar a tela da Conta 1" data-icon="eyeoff"></button>
+              <button type="button" class="btn sm primary wv-main-action" data-slot-act="primary" data-slot="1">Conectar conta</button>
+              <button type="button" class="btn sm icon-btn wv-options-trigger" popovertarget="wv-options-1" aria-label="Opções da Conta 1" title="Opções da Conta 1" data-icon="more"></button>
+              <div class="wv-options" id="wv-options-1" popover="auto" role="group" aria-label="Ações da Conta 1">
+                <button type="button" class="btn sm" data-slot-act="game" data-slot="1" hidden>Abrir jogo</button>
+                <button type="button" class="btn sm" data-slot-act="summary" data-slot="1" title="Mostrar ou ocultar o resumo desta conta">Mostrar resumo</button>
+                <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="1" id="slotAudio-1" hidden>Ativar som</button>
+                <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="1" title="Alternar a escala da interface do jogo" hidden>Escala: Auto</button>
+                <button type="button" class="btn sm" data-slot-act="reload" data-slot="1" hidden>Recarregar jogo</button>
+                <button type="button" class="btn sm" data-open-settings="automation" data-settings-account="1" aria-label="Configurar Conta 1">Configurar conta</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="feature" data-slot="1" hidden>Destacar esta conta</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="focus" data-slot="1">Painel + Jogo</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="max" data-slot="1">Maximizar tela</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="hide" data-slot="1">Ocultar da grade</button>
+              </div>
             </div>
           </div>
           <div class="wv-main" id="wv-main-1">
@@ -1557,12 +1567,8 @@
               <div class="wv-placeholder" id="wv-ph-1">
                 <div class="stage-live" id="stageLive-1"></div>
                 <div class="wv-placeholder-title" id="phTitle-1">Conta 1 · Modo Headless</div>
-                <div class="wv-placeholder-sub" id="phSub-1">Use Abrir no Embutido para jogar/logar aqui dentro ou Iniciar Headless para farmar em 2º plano.</div>
+                <div class="wv-placeholder-sub" id="phSub-1">Aguardando dados da conta.</div>
                 <div class="wv-placeholder-stats" id="phStats-1"></div>
-                <div class="wv-placeholder-btns">
-                  <button type="button" class="btn primary" data-slot-act="primary" data-slot="1">Conectar conta</button>
-                  <button type="button" class="btn" data-slot-act="game" data-slot="1" hidden>Abrir jogo</button>
-                </div>
               </div>
             </div>
             <div class="wv-sum-resizer" data-sum-resize="1" title="Arraste para redimensionar a sidebar · duplo clique volta ao padrão" hidden></div>
@@ -1575,19 +1581,25 @@
             <div class="wv-bar-left">
               <span class="wv-grip grid-only" title="Arraste para trocar de lugar" aria-hidden="true" data-icon="grip"></span>
               <span class="acc-dot" id="slotDot-2"></span>
+              <span class="wv-account-number" aria-hidden="true">2</span>
               <span class="wv-title" id="slotTitle-2">Conta 2</span>
               <span class="wv-hunt" id="slotHunt-2"></span>
             </div>
             <div class="wv-bar-actions">
-              <button type="button" class="btn sm" data-slot-act="summary" data-slot="2" title="Mostrar ou ocultar o resumo desta conta">Resumo</button>
-              <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="2" id="slotAudio-2" hidden>Mudo</button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="focus" data-slot="2" title="Focar nesta conta" aria-label="Focar na Conta 2" data-icon="crosshair"></button>
-              <button type="button" class="btn sm icon-btn grid-only" data-open-settings="automation" data-settings-account="2" title="Configurar conta" aria-label="Configurar Conta 2" data-icon="sliders"></button>
-              <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="2" title="Escala da interface do jogo (clique para alternar: Auto, 50, 60, 70, 80, 100%)" aria-label="Escala da interface do jogo da Conta 2" hidden>70%</button>
-              <button type="button" class="btn sm icon-btn" data-slot-act="reload" data-slot="2" title="Recarregar o jogo" aria-label="Recarregar o jogo da Conta 2" data-icon="refresh" hidden></button>
-              <button type="button" class="btn sm teal grid-only" data-slot-act="toggle" data-slot="2">Abrir no Embutido</button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="max" data-slot="2" title="Maximizar esta tela" aria-label="Maximizar a tela da Conta 2"></button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="hide" data-slot="2" title="Ocultar esta tela da grade" aria-label="Ocultar a tela da Conta 2" data-icon="eyeoff"></button>
+              <button type="button" class="btn sm primary wv-main-action" data-slot-act="primary" data-slot="2">Conectar conta</button>
+              <button type="button" class="btn sm icon-btn wv-options-trigger" popovertarget="wv-options-2" aria-label="Opções da Conta 2" title="Opções da Conta 2" data-icon="more"></button>
+              <div class="wv-options" id="wv-options-2" popover="auto" role="group" aria-label="Ações da Conta 2">
+                <button type="button" class="btn sm" data-slot-act="game" data-slot="2" hidden>Abrir jogo</button>
+                <button type="button" class="btn sm" data-slot-act="summary" data-slot="2" title="Mostrar ou ocultar o resumo desta conta">Mostrar resumo</button>
+                <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="2" id="slotAudio-2" hidden>Ativar som</button>
+                <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="2" title="Alternar a escala da interface do jogo" hidden>Escala: Auto</button>
+                <button type="button" class="btn sm" data-slot-act="reload" data-slot="2" hidden>Recarregar jogo</button>
+                <button type="button" class="btn sm" data-open-settings="automation" data-settings-account="2" aria-label="Configurar Conta 2">Configurar conta</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="feature" data-slot="2" hidden>Destacar esta conta</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="focus" data-slot="2">Painel + Jogo</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="max" data-slot="2">Maximizar tela</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="hide" data-slot="2">Ocultar da grade</button>
+              </div>
             </div>
           </div>
           <div class="wv-main" id="wv-main-2">
@@ -1595,12 +1607,8 @@
               <div class="wv-placeholder" id="wv-ph-2">
                 <div class="stage-live" id="stageLive-2"></div>
                 <div class="wv-placeholder-title" id="phTitle-2">Conta 2 · Modo Headless</div>
-                <div class="wv-placeholder-sub" id="phSub-2">Use Abrir no Embutido para jogar/logar aqui dentro ou Iniciar Headless para farmar em 2º plano.</div>
+                <div class="wv-placeholder-sub" id="phSub-2">Aguardando dados da conta.</div>
                 <div class="wv-placeholder-stats" id="phStats-2"></div>
-                <div class="wv-placeholder-btns">
-                  <button type="button" class="btn primary" data-slot-act="primary" data-slot="2">Conectar conta</button>
-                  <button type="button" class="btn" data-slot-act="game" data-slot="2" hidden>Abrir jogo</button>
-                </div>
               </div>
             </div>
             <div class="wv-sum-resizer" data-sum-resize="2" title="Arraste para redimensionar a sidebar · duplo clique volta ao padrão" hidden></div>
@@ -1613,19 +1621,25 @@
             <div class="wv-bar-left">
               <span class="wv-grip grid-only" title="Arraste para trocar de lugar" aria-hidden="true" data-icon="grip"></span>
               <span class="acc-dot" id="slotDot-3"></span>
+              <span class="wv-account-number" aria-hidden="true">3</span>
               <span class="wv-title" id="slotTitle-3">Conta 3</span>
               <span class="wv-hunt" id="slotHunt-3"></span>
             </div>
             <div class="wv-bar-actions">
-              <button type="button" class="btn sm" data-slot-act="summary" data-slot="3" title="Mostrar ou ocultar o resumo desta conta">Resumo</button>
-              <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="3" id="slotAudio-3" hidden>Mudo</button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="focus" data-slot="3" title="Focar nesta conta" aria-label="Focar na Conta 3" data-icon="crosshair"></button>
-              <button type="button" class="btn sm icon-btn grid-only" data-open-settings="automation" data-settings-account="3" title="Configurar conta" aria-label="Configurar Conta 3" data-icon="sliders"></button>
-              <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="3" title="Escala da interface do jogo (clique para alternar: Auto, 50, 60, 70, 80, 100%)" aria-label="Escala da interface do jogo da Conta 3" hidden>70%</button>
-              <button type="button" class="btn sm icon-btn" data-slot-act="reload" data-slot="3" title="Recarregar o jogo" aria-label="Recarregar o jogo da Conta 3" data-icon="refresh" hidden></button>
-              <button type="button" class="btn sm teal grid-only" data-slot-act="toggle" data-slot="3">Abrir no Embutido</button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="max" data-slot="3" title="Maximizar esta tela" aria-label="Maximizar a tela da Conta 3"></button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="hide" data-slot="3" title="Ocultar esta tela da grade" aria-label="Ocultar a tela da Conta 3" data-icon="eyeoff"></button>
+              <button type="button" class="btn sm primary wv-main-action" data-slot-act="primary" data-slot="3">Conectar conta</button>
+              <button type="button" class="btn sm icon-btn wv-options-trigger" popovertarget="wv-options-3" aria-label="Opções da Conta 3" title="Opções da Conta 3" data-icon="more"></button>
+              <div class="wv-options" id="wv-options-3" popover="auto" role="group" aria-label="Ações da Conta 3">
+                <button type="button" class="btn sm" data-slot-act="game" data-slot="3" hidden>Abrir jogo</button>
+                <button type="button" class="btn sm" data-slot-act="summary" data-slot="3" title="Mostrar ou ocultar o resumo desta conta">Mostrar resumo</button>
+                <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="3" id="slotAudio-3" hidden>Ativar som</button>
+                <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="3" title="Alternar a escala da interface do jogo" hidden>Escala: Auto</button>
+                <button type="button" class="btn sm" data-slot-act="reload" data-slot="3" hidden>Recarregar jogo</button>
+                <button type="button" class="btn sm" data-open-settings="automation" data-settings-account="3" aria-label="Configurar Conta 3">Configurar conta</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="feature" data-slot="3" hidden>Destacar esta conta</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="focus" data-slot="3">Painel + Jogo</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="max" data-slot="3">Maximizar tela</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="hide" data-slot="3">Ocultar da grade</button>
+              </div>
             </div>
           </div>
           <div class="wv-main" id="wv-main-3">
@@ -1633,12 +1647,8 @@
               <div class="wv-placeholder" id="wv-ph-3">
                 <div class="stage-live" id="stageLive-3"></div>
                 <div class="wv-placeholder-title" id="phTitle-3">Conta 3 · Offline</div>
-                <div class="wv-placeholder-sub" id="phSub-3">Use Abrir no Embutido para jogar/logar aqui dentro ou configure a conta na aba Conexões.</div>
+                <div class="wv-placeholder-sub" id="phSub-3">Aguardando dados da conta.</div>
                 <div class="wv-placeholder-stats" id="phStats-3"></div>
-                <div class="wv-placeholder-btns">
-                  <button type="button" class="btn primary" data-slot-act="primary" data-slot="3">Conectar conta</button>
-                  <button type="button" class="btn" data-slot-act="game" data-slot="3" hidden>Abrir jogo</button>
-                </div>
               </div>
             </div>
             <div class="wv-sum-resizer" data-sum-resize="3" title="Arraste para redimensionar a sidebar · duplo clique volta ao padrão" hidden></div>
@@ -1651,19 +1661,25 @@
             <div class="wv-bar-left">
               <span class="wv-grip grid-only" title="Arraste para trocar de lugar" aria-hidden="true" data-icon="grip"></span>
               <span class="acc-dot" id="slotDot-4"></span>
+              <span class="wv-account-number" aria-hidden="true">4</span>
               <span class="wv-title" id="slotTitle-4">Conta 4</span>
               <span class="wv-hunt" id="slotHunt-4"></span>
             </div>
             <div class="wv-bar-actions">
-              <button type="button" class="btn sm" data-slot-act="summary" data-slot="4" title="Mostrar ou ocultar o resumo desta conta">Resumo</button>
-              <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="4" id="slotAudio-4" hidden>Mudo</button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="focus" data-slot="4" title="Focar nesta conta" aria-label="Focar na Conta 4" data-icon="crosshair"></button>
-              <button type="button" class="btn sm icon-btn grid-only" data-open-settings="automation" data-settings-account="4" title="Configurar conta" aria-label="Configurar Conta 4" data-icon="sliders"></button>
-              <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="4" title="Escala da interface do jogo (clique para alternar: Auto, 50, 60, 70, 80, 100%)" aria-label="Escala da interface do jogo da Conta 4" hidden>70%</button>
-              <button type="button" class="btn sm icon-btn" data-slot-act="reload" data-slot="4" title="Recarregar o jogo" aria-label="Recarregar o jogo da Conta 4" data-icon="refresh" hidden></button>
-              <button type="button" class="btn sm teal grid-only" data-slot-act="toggle" data-slot="4">Abrir no Embutido</button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="max" data-slot="4" title="Maximizar esta tela" aria-label="Maximizar a tela da Conta 4"></button>
-              <button type="button" class="btn sm icon-btn grid-only" data-slot-act="hide" data-slot="4" title="Ocultar esta tela da grade" aria-label="Ocultar a tela da Conta 4" data-icon="eyeoff"></button>
+              <button type="button" class="btn sm primary wv-main-action" data-slot-act="primary" data-slot="4">Conectar conta</button>
+              <button type="button" class="btn sm icon-btn wv-options-trigger" popovertarget="wv-options-4" aria-label="Opções da Conta 4" title="Opções da Conta 4" data-icon="more"></button>
+              <div class="wv-options" id="wv-options-4" popover="auto" role="group" aria-label="Ações da Conta 4">
+                <button type="button" class="btn sm" data-slot-act="game" data-slot="4" hidden>Abrir jogo</button>
+                <button type="button" class="btn sm" data-slot-act="summary" data-slot="4" title="Mostrar ou ocultar o resumo desta conta">Mostrar resumo</button>
+                <button type="button" class="btn sm slot-audio is-muted" data-slot-act="mute" data-slot="4" id="slotAudio-4" hidden>Ativar som</button>
+                <button type="button" class="btn sm slot-scale" data-slot-act="scale" data-slot="4" title="Alternar a escala da interface do jogo" hidden>Escala: Auto</button>
+                <button type="button" class="btn sm" data-slot-act="reload" data-slot="4" hidden>Recarregar jogo</button>
+                <button type="button" class="btn sm" data-open-settings="automation" data-settings-account="4" aria-label="Configurar Conta 4">Configurar conta</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="feature" data-slot="4" hidden>Destacar esta conta</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="focus" data-slot="4">Painel + Jogo</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="max" data-slot="4">Maximizar tela</button>
+                <button type="button" class="btn sm grid-only" data-slot-act="hide" data-slot="4">Ocultar da grade</button>
+              </div>
             </div>
           </div>
           <div class="wv-main" id="wv-main-4">
@@ -1671,12 +1687,8 @@
               <div class="wv-placeholder" id="wv-ph-4">
                 <div class="stage-live" id="stageLive-4"></div>
                 <div class="wv-placeholder-title" id="phTitle-4">Conta 4 · Offline</div>
-                <div class="wv-placeholder-sub" id="phSub-4">Use Abrir no Embutido para jogar/logar aqui dentro ou configure a conta na aba Conexões.</div>
+                <div class="wv-placeholder-sub" id="phSub-4">Aguardando dados da conta.</div>
                 <div class="wv-placeholder-stats" id="phStats-4"></div>
-                <div class="wv-placeholder-btns">
-                  <button type="button" class="btn primary" data-slot-act="primary" data-slot="4">Conectar conta</button>
-                  <button type="button" class="btn" data-slot-act="game" data-slot="4" hidden>Abrir jogo</button>
-                </div>
               </div>
             </div>
             <div class="wv-sum-resizer" data-sum-resize="4" title="Arraste para redimensionar a sidebar · duplo clique volta ao padrão" hidden></div>

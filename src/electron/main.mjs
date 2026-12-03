@@ -685,25 +685,26 @@ const perf = createPerfSampler({
 // reaproveita o que já foi montado; ações do usuário chamam sem argumento e recebem dado fresco.
 let snapshotsCache = null;
 let snapshotsCacheAt = 0;
-let snapshotsCacheActive = null;
-function getAllSnapshots({ maxAgeMs = 0, activeAccount = null } = {}) {
+let snapshotsCacheScope = '';
+function getAllSnapshots({ maxAgeMs = 0, activeAccount = null, settingsAccount = null, liteOnly = false } = {}) {
     const now = Date.now();
-    const targetActive = activeAccount == null ? null : Number(activeAccount);
+    const detailed = new Set([activeAccount, settingsAccount].map(Number).filter((acc) => ACCOUNT_IDS.includes(acc)));
+    const scope = liteOnly ? 'lite' : detailed.size ? [...detailed].sort().join(',') : 'all';
     if (
         maxAgeMs > 0
         && snapshotsCache
         && now - snapshotsCacheAt < maxAgeMs
-        && (targetActive == null || snapshotsCacheActive === targetActive)
+        && (liteOnly || snapshotsCacheScope === 'all' || snapshotsCacheScope === scope)
     ) {
         return snapshotsCache;
     }
-    snapshotsCache = perf.measureSnapshots(() => buildAllSnapshots({ activeAccount: targetActive }));
+    snapshotsCache = perf.measureSnapshots(() => buildAllSnapshots({ detailed, liteOnly }));
     snapshotsCacheAt = Date.now();
-    snapshotsCacheActive = targetActive;
+    snapshotsCacheScope = scope;
     return snapshotsCache;
 }
 
-function buildAllSnapshots({ activeAccount = null } = {}) {
+function buildAllSnapshots({ detailed, liteOnly }) {
     const out = {};
     for (const acc of ACCOUNT_IDS) {
         const entry = servers.get(acc);
@@ -712,7 +713,7 @@ function buildAllSnapshots({ activeAccount = null } = {}) {
             includeHunts: false,
             advisorLists: false,
             includeCatalogs: false,
-            lite: activeAccount != null && acc !== Number(activeAccount),
+            lite: liteOnly || (detailed.size > 0 && !detailed.has(acc)),
         });
         out[acc] = {
             ...snap,
@@ -756,7 +757,7 @@ function fmtTrayNum(n) {
 
 function refreshTrayMenu(snapsArg = null) {
     if (!tray || tray.isDestroyed()) return;
-    const snaps = snapsArg || getAllSnapshots({ maxAgeMs: 4_000 });
+    const snaps = snapsArg || getAllSnapshots({ maxAgeMs: 4_000, liteOnly: true });
     const sigParts = [];
     const tooltipParts = [];
     const accountItems = [];
@@ -1985,7 +1986,7 @@ function broadcastSoundCfg(invalidateEvent = null) {
 }
 
 function alertTick() {
-    const snaps = getAllSnapshots({ maxAgeMs: 1_000 });
+    const snaps = getAllSnapshots({ maxAgeMs: 1_000, liteOnly: true });
     const nowMs = Date.now();
     for (const acc of ACCOUNT_IDS) {
         const snap = snaps[acc];
@@ -2009,7 +2010,7 @@ function alertTick() {
         const capBand = cap?.anyDanger ? (maxCapPct >= 100 ? '100' : (maxCapPct >= 98 ? '98' : '95')) : '';
         const pityGarantido = Boolean(snap.gameIntel?.pityShiny?.garantido);
         const pityNoticeTs = Number(snap.gameIntel?.pityShiny?.notice?.ts || 0);
-        const gymBuffPct = Number(snap.gameIntel?.gyms?.activeBuffPct || 0);
+        const gymLoss = snap.gameIntel?.gyms?.lastLoss;
         const captures = Number(snap.stats?.captures || 0);
 
         const base = alertBase.get(acc);
@@ -2027,7 +2028,7 @@ function alertTick() {
                 pityGarantido,
                 pityNoticeTs,
                 notifiedEvents: new Set(),
-                gymBuffPct,
+                gymLossId: Number(gymLoss?.id || 0),
                 captures,
             });
             continue;
@@ -2108,11 +2109,12 @@ function alertTick() {
             }
         }
 
-        if (base.gymBuffPct > 0 && gymBuffPct < base.gymBuffPct) {
-            emitBell('gymLost', acc, `${nick}: bônus de ginásio caiu de ${base.gymBuffPct}% para ${gymBuffPct}%.`);
-            notifyWindows('gymLost', acc, `Ginásio perdido: Conta ${acc}`, `${nick}: bônus de ginásio caiu de ${base.gymBuffPct}% para ${gymBuffPct}%.`);
+        if (gymLoss?.id > base.gymLossId) {
+            base.gymLossId = gymLoss.id;
+            const detail = `${nick}: ${gymLoss.detail}`;
+            emitBell('gymLost', acc, detail);
+            notifyWindows('gymLost', acc, `Ginásio perdido: Conta ${acc}`, detail);
         }
-        base.gymBuffPct = gymBuffPct;
     }
     updateTrayState(snaps);
 }
@@ -2408,11 +2410,16 @@ function registerIpcHandlers() {
 
     ipcMain.handle('hub:get-webview-preload', () => pathToFileURL(join(HERE, 'webview-preload.cjs')).href);
 
-    ipcMain.handle('hub:action', async (_ev, { account, action, payload = {} } = {}) => {
+    ipcMain.handle('hub:action', async (_ev, { account, action, payload = {}, snapshotScope } = {}) => {
         const acc = Number(account);
         const entry = servers.get(acc);
         if (!entry) return { ok: false, error: `Conta ${acc} nao inicializada.` };
         const { controller, port, token: apiToken } = entry.instance;
+        const snapshotsAfterAction = () => getAllSnapshots({
+            activeAccount: snapshotScope?.activeAccount ?? acc,
+            settingsAccount: snapshotScope?.settingsAccount,
+            liteOnly: snapshotScope?.liteOnly === true,
+        });
         const act = String(action || '');
         let ok = true;
 
@@ -2470,8 +2477,9 @@ function registerIpcHandlers() {
             ok = await openEmbeddedTwitchChestPopup(acc, payload.channel);
         } else if (act === 'claim-twitch-chest') {
             const res = await claimTwitchChestFromHud(acc, payload.channel);
-            refreshTrayMenu();
-            return { ...res, snapshots: getAllSnapshots() };
+            const snapshots = snapshotsAfterAction();
+            refreshTrayMenu(snapshots);
+            return { ...res, snapshots };
         } else if (act === 'refresh-vote') {
             await controller.refreshVoteStatus({ force: true });
             ok = true;
@@ -2484,13 +2492,13 @@ function registerIpcHandlers() {
         } else if (act === 'import-session') {
             const imported = controller.importSession(payload || {});
             if (!imported?.ok) {
-                return { ok: false, error: imported?.error || 'Sessão inválida', snapshots: getAllSnapshots() };
+                return { ok: false, error: imported?.error || 'Sessão inválida', snapshots: snapshotsAfterAction() };
             }
             ok = true;
         } else if (act === 'import-live-tokens') {
             const imported = controller.importLiveTokens(payload || {});
             if (!imported?.ok) {
-                return { ok: false, error: imported?.error || 'Tokens inválidos', snapshots: getAllSnapshots() };
+                return { ok: false, error: imported?.error || 'Tokens inválidos', snapshots: snapshotsAfterAction() };
             }
             ok = true;
         } else if (act === 'clear-webview-data') {
@@ -2504,8 +2512,9 @@ function registerIpcHandlers() {
             return { ok: false, error: `Acao desconhecida: ${act}` };
         }
 
-        refreshTrayMenu();
-        return { ok, snapshots: getAllSnapshots() };
+        const snapshots = snapshotsAfterAction();
+        refreshTrayMenu(snapshots);
+        return { ok, snapshots };
     });
 
     ipcMain.handle('hub:webview-attach', (_ev, { account } = {}) => {
@@ -2564,7 +2573,7 @@ function registerIpcHandlers() {
         return { ok: true, bridgeId, seedSession };
     });
 
-    ipcMain.handle('hub:webview-detach', (_ev, { account, startHeadless = false } = {}) => {
+    ipcMain.handle('hub:webview-detach', (_ev, { account, startHeadless = false, snapshotScope } = {}) => {
         const acc = Number(account);
         const entry = servers.get(acc);
         if (!entry) return { ok: false };
@@ -2576,8 +2585,13 @@ function registerIpcHandlers() {
         if (startHeadless && entry.instance.controller.getRawSession()) {
             entry.instance.controller.start();
         }
-        refreshTrayMenu();
-        return { ok: true, snapshots: getAllSnapshots() };
+        const snapshots = getAllSnapshots({
+            activeAccount: snapshotScope?.activeAccount ?? acc,
+            settingsAccount: snapshotScope?.settingsAccount,
+            liteOnly: snapshotScope?.liteOnly === true,
+        });
+        refreshTrayMenu(snapshots);
+        return { ok: true, snapshots };
     });
 
     ipcMain.on('hub:webview-ws-frame', (_ev, { account, raw } = {}) => {
